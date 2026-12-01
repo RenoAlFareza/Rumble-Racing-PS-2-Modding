@@ -44,6 +44,7 @@ VADDR_SR_NOMERCY = 0x001896F8
 VADDR_P1_AUTODRIVE_HOOK = 0x00175608
 VADDR_LANG_SELECT = 0x00168520
 VADDR_LANG_WAIT = 0x001686D4
+VADDR_INTRO_FMV_BRANCH = 0x001654D0
 VADDR_STATE100_CALL = 0x001847FC
 
 # Live runtime globals / FE / slot addresses ($gp = 0x001f60f0)
@@ -142,6 +143,7 @@ def verify_live_ee_ram(pid: int) -> dict:
         w_p1_hook = struct.unpack("<I", live.read_host(ee_base + VADDR_P1_AUTODRIVE_HOOK, 4))[0]
         w_lang_sel = struct.unpack("<I", live.read_host(ee_base + VADDR_LANG_SELECT, 4))[0]
         w_lang = struct.unpack("<I", live.read_host(ee_base + VADDR_LANG_WAIT, 4))[0]
+        w_intro = struct.unpack("<I", live.read_host(ee_base + VADDR_INTRO_FMV_BRANCH, 4))[0]
         w_s100 = struct.unpack("<I", live.read_host(ee_base + VADDR_STATE100_CALL, 4))[0]
         champ_nm = struct.unpack("<13f", live.read_host(ee_base + VADDR_CHAMP_AI + 2 * 52, 52))
 
@@ -172,6 +174,7 @@ def verify_live_ee_ram(pid: int) -> dict:
             "nightmare_ai_champ": (round(champ_nm[0], 2), round(champ_nm[-1], 2)),
             "p1_autopilot_live": True,
             "showcase_live": showcase_live,
+            "fast_boot_live": (w_intro == 0x10000004),
             "lang_select_word": hex(w_lang_sel),
             "lang_word": hex(w_lang),
             "state100_word": hex(w_s100),
@@ -454,6 +457,7 @@ def run_test(
             saw_showcase = False
             saw_race_load = False
             race_start_t = None
+            race_start_elapsed_s = None
             finish_start_t = None
             last_log_t = -10.0
             captured_milestones: set[str] = set()
@@ -484,6 +488,7 @@ def run_test(
                     # In RunRace the FE context pointer is cleared (fe_state None) while gs==4
                     if saw_race_load and gs == 4 and fs is None and race_start_t is None:
                         race_start_t = now
+                        race_start_elapsed_s = round(elapsed, 2)
                         assert tel["is_demo"] == 0, f"Unexpected Attract Demo (is_demo={tel['is_demo']})"
                         assert tel["track"] == (0, 1), f"Unexpected track {tel['track']}"
                         if tel["p1_car"] != (2, 0):
@@ -493,6 +498,10 @@ def run_test(
                             f"p1={tel['p1_car']} rivals=({tel['slot1_car'][0]}, {tel['slot2_car'][0]}) "
                             f"cars={tel['num_cars']} is_demo={tel['is_demo']}"
                         )
+                        if ram_info["fast_boot_live"]:
+                            assert race_start_elapsed_s <= 20.0, (
+                                f"Fast boot exceeded 20.0s threshold ({race_start_elapsed_s}s)"
+                            )
 
                     if now - last_log_t >= 5.0:
                         last_log_t = now
@@ -606,7 +615,9 @@ def run_test(
             f"(GLBLDATA={log_info['glbldata_reads']}, DA2_reloc={log_info['da2_reads']})"
         )
         print(f"Fatal errors  : {len(log_info['fatals'])}")
-        print(f"EE RAM Base   : {ram_info['ee_base']} | Showcase={ram_info['showcase_live']}")
+        print(f"EE RAM Base   : {ram_info['ee_base']} | Showcase={ram_info['showcase_live']} | FastBoot={ram_info['fast_boot_live']}")
+        if full_race:
+            print(f"Boot -> Race  : {race_start_elapsed_s}s (fast_boot={ram_info['fast_boot_live']})")
         print(f"  arch[3] (The Banger) : accel={ram_info['arch3_accel']} air={ram_info['arch3_air']} ui={ram_info['arch3_ui']}")
         print(f"  arch[6] (Road Trip)  : drag={ram_info['arch6_drag']} mass={ram_info['arch6_mass']} ui={ram_info['arch6_ui']}")
         print(f"  arch[11] (Vortex)    : air_pitch={ram_info['arch11_air_pitch']} ui={ram_info['arch11_ui']}")
@@ -619,7 +630,13 @@ def run_test(
             summary_path = os.path.join(OUT_RACE_SHOTS, "race_summary.json")
             with open(summary_path, "w", encoding="utf-8") as f:
                 json.dump(
-                    {"log": log_info, "ram": ram_info, "shots": race_shots, "telemetry": telemetry_log},
+                    {
+                        "log": log_info,
+                        "ram": ram_info,
+                        "race_start_elapsed_s": race_start_elapsed_s,
+                        "shots": race_shots,
+                        "telemetry": telemetry_log,
+                    },
                     f,
                     indent=2,
                 )
@@ -631,6 +648,7 @@ def run_test(
             "pid": proc.pid,
             "log": log_info,
             "ram": ram_info,
+            "race_start_elapsed_s": race_start_elapsed_s if full_race else None,
             "frame": frame_info,
             "race_shots": race_shots,
         }

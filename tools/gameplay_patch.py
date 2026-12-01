@@ -37,6 +37,7 @@ V_AI_CTRL_LOOP_BODY = 0x00176910
 
 V_LANG_SELECT_WAIT = 0x00168520
 V_LANG_SEL_WAIT = 0x001686D4
+V_INTRO_FMV_BRANCH = 0x001654D0
 V_STATE100_CALL = 0x001847FC
 V_STATE100_TARGET = 0x0018A230
 V_RACE_SETUP = 0x001880B0
@@ -528,6 +529,13 @@ def apply_gameplay(src_elf: str, dst_elf: str, gameplay_yaml: str) -> dict:
         _write_u32(elf, V_SHOWCASE_FLAG, 0x00000000)
         _write_u32(elf, V_STATE100_CALL, _mips_jal(V_SHOWCASE_CAVE))
         applied.append("auto_race_showcase")
+
+    # 5. Fast Boot (skip ~70s EA Games + Splash + Intro FMV via native branch at 0x001654D0)
+    fb_cfg = cfg.get("fast_boot") or {}
+    if fb_cfg.get("enabled", False) and fb_cfg.get("skip_intro_videos", True):
+        _expect_u32(elf, V_INTRO_FMV_BRANCH, 0x10400004, "Intro FMV skip branch")
+        _write_u32(elf, V_INTRO_FMV_BRANCH, 0x10000004)  # unconditional b +4 over jal 0x00183f80
+        applied.append("fast_boot.skip_intro_videos")
 
     out_bytes = bytes(elf)
     car_stats.validate_elf(out_bytes)
