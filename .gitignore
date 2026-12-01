@@ -1,0 +1,14 @@
+*.iso
+*.bin
+*.cue
+*.rrmpatch
+01_master/
+02_derived/
+03_lab/
+04_finance-agent/
+iso_input/
+extracted/
+dist/
+__pycache__/
+*.pyc
+*.pyo
