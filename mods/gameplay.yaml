@@ -35,7 +35,7 @@ solid_obstacles:
 
 custom_powerups:
   enabled: true
-  enabled_mask: 0x0F        # Bitmask: 0x01=Slipstream Grapple, 0x02=Gravity Slam, 0x04=Stunt Overclock, 0x08=Turbo Leech
+  enabled_mask: 0x1F        # Bitmask: 0x01=Slipstream Grapple, 0x02=Gravity Slam, 0x04=Stunt Overclock, 0x08=Turbo Leech, 0x10=Phase Ghost
   chance_trailing_pct: 50   # Position-weighted roll when trailing (rank > 0); 50% stays retail
   chance_leader_pct: 25     # Lower catch-up rate in 1st place; 75% stays retail
   slipstream_grapple:
@@ -63,6 +63,8 @@ custom_powerups:
     drain_mult: 0.992       # Per-frame horizontal velocity drain on nearby rivals (~0.8%/tick)
     gain_mult: 1.008        # Per-frame horizontal velocity gain on user when draining
     max_speed: 60.0         # Safety speed cap for siphon boost (m/s)
+  phase_ghost:
+    duration_frames: 240    # 4.0s obstacle + rival car pass-through window (zero speed bonus)
 
 player_ai_autopilot:
   enabled: true             # Hands Player 1 car driving/stunts/boosts to built-in AI for controller-free testing

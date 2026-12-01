@@ -71,6 +71,13 @@ V_PU_TICK_ID4 = 0x00110D70
 V_PU_TICK_ID4_END = 0x00110E40
 V_PU_TICK_ID4_POST = 0x00110E40
 V_PU_TICK_ID4_POST_END = 0x00110EEC
+V_PU_TICK_ID5 = 0x00120088
+V_PU_TICK_ID5_END = 0x00120114
+V_PU_GHOST_COLLIDE_HOOK = 0x0010AD70
+V_PU_GHOST_COLLIDE_HOOK_END = 0x0010AE38
+V_QUEUE_COLLIDE_FN = 0x00152DA0
+V_QUEUE_COLLIDE_CALL_1 = 0x0014AF98
+V_QUEUE_COLLIDE_CALL_2 = 0x0016D674
 
 V_LANG_SELECT_WAIT = 0x00168520
 V_LANG_SEL_WAIT = 0x001686D4
@@ -103,6 +110,22 @@ def _mips_ori(rt: int, rs: int, imm16: int) -> int:
 
 def _mips_addu(rd: int, rs: int, rt: int) -> int:
     return (rs << 21) | (rt << 16) | (rd << 11) | 0x21
+
+
+def _mips_subu(rd: int, rs: int, rt: int) -> int:
+    return (rs << 21) | (rt << 16) | (rd << 11) | 0x23
+
+
+def _mips_sllv(rd: int, rt: int, rs: int) -> int:
+    return (rs << 21) | (rt << 16) | (rd << 11) | 0x04
+
+
+def _mips_and(rd: int, rs: int, rt: int) -> int:
+    return (rs << 21) | (rt << 16) | (rd << 11) | 0x24
+
+
+def _mips_nor(rd: int, rs: int, rt: int) -> int:
+    return (rs << 21) | (rt << 16) | (rd << 11) | 0x27
 
 
 def _mips_lb(rt: int, offset: int, rs: int) -> int:
@@ -260,15 +283,19 @@ def _build_mod_frame_tick(run_pu_tick: bool = False) -> list[int]:
     emit(_mips_jal(V_UPDATE_ALL_CARS_FN))
     emit(0)
 
-    # Only run during active racing (game_state == 4)
-    emit(_mips_lbu(2, 2452, 28))
-    emit(_mips_addiu(3, 0, 4))
-    branch("bne", 2, 3, "epilogue")
-    emit(0)
-
-    # $21 ($s5) = V_V03_DATA_BASE (0x0010D000)
+    # $21 ($s5) = V_V03_DATA_BASE (0x00110AF0)
     emit(_mips_lui(21, (V_V03_DATA_BASE >> 16) & 0xFFFF))
     emit(_mips_ori(21, 21, V_V03_DATA_BASE & 0xFFFF))
+
+    # Only run during active racing (game_state == 4); clear Phase Ghost mask outside race
+    emit(_mips_lbu(2, 2452, 28))
+    emit(_mips_addiu(3, 0, 4))
+    branch("beq", 2, 3, "in_race_obs")
+    emit(0)
+    emit(_mips_sw(0, 0x20, 21))
+    branch("beq", 0, 0, "epilogue")
+    emit(0)
+    labels["in_race_obs"] = len(words)
 
     # $16 ($s0) = obstacle_count
     emit(_mips_lw(16, 0x00, 21))
@@ -1320,13 +1347,40 @@ def _build_pu_activate_ext() -> list[int]:
     emit(_mips_sw(0, 0x04, 12))
     emit(_mips_sw(0, 0x0C, 12))
 
+    # Clear this car's phase_ghost_mask bit first so overwriting ID 5 drops immunity cleanly
+    emit(_mips_lui(8, (V_V03_DATA_BASE >> 16) & 0xFFFF))
+    emit(_mips_ori(8, 8, V_V03_DATA_BASE & 0xFFFF))
+    emit(_mips_addiu(9, 0, 1))
+    emit(_mips_sllv(9, 9, 5))
+    emit(_mips_lw(10, 0x20, 8))
+    emit(_mips_nor(9, 9, 0))
+    emit(_mips_and(10, 10, 9))
+    emit(_mips_sw(10, 0x20, 8))
+
     emit(_mips_addiu(2, 0, 3))
     branch("beq", 6, 2, "do_id3")
     emit(_mips_addiu(2, 0, 4))
+    branch("beq", 6, 2, "do_id4")
+    emit(_mips_addiu(2, 0, 5))
     branch("bne", 6, 2, "done")
     emit(0)
 
+    # ID 5: Phase Ghost (4s solid obstacle + rival car pass-through, zero speed boost)
+    emit(_mips_lw(2, 0x1C8, 7))
+    emit(_mips_addiu(2, 2, 1))
+    emit(_mips_sw(2, 0x1C8, 7))
+    emit(_mips_sw(6, 0x00, 12))      # active_id = 5
+    emit(_mips_addiu(9, 0, 1))
+    emit(_mips_sllv(9, 9, 5))
+    emit(_mips_lw(10, 0x20, 8))
+    emit(_mips_or(10, 10, 9))
+    emit(_mips_sw(10, 0x20, 8))      # phase_ghost_mask |= (1 << car_idx)
+    emit(_mips_lw(2, 0x1C4, 7))
+    branch("beq", 0, 0, "set_glow")
+    emit(_mips_sw(2, 0x04, 12))      # duration_frames
+
     # ID 4: Turbo Leech (3s close-proximity speed siphon)
+    labels["do_id4"] = len(words)
     emit(_mips_lw(2, 0x7C, 7))
     emit(_mips_addiu(2, 2, 1))
     emit(_mips_sw(2, 0x7C, 7))
@@ -1384,9 +1438,14 @@ def _build_pu_tick_id3() -> list[int]:
     # Leaf dispatcher: $4=CarPuState*, $5=data_base, $6=car, $7=rb
     emit(_mips_lw(2, 0x00, 4))       # active_id
     emit(_mips_addiu(3, 0, 4))
+    branch("bne", 2, 3, "chk_id5")
+    emit(_mips_addiu(3, 0, 5))
+    emit(_mips_j(V_PU_TICK_ID4))
+    emit(0)
+    labels["chk_id5"] = len(words)
     branch("bne", 2, 3, "chk_id3")
     emit(_mips_addiu(3, 0, 3))
-    emit(_mips_j(V_PU_TICK_ID4))
+    emit(_mips_j(V_PU_TICK_ID5))
     emit(0)
     labels["chk_id3"] = len(words)
     branch("bne", 2, 3, "done")
@@ -1592,6 +1651,128 @@ def _build_pu_tick_id4() -> tuple[list[int], list[int]]:
             f"PU_Tick_ID4_Post ({len(post_words) * 4} B) overflows 0x{V_PU_TICK_ID4_POST_END:08x}"
         )
     return words, post_words
+
+
+def _build_pu_tick_id5() -> list[int]:
+    """Maintain phase_ghost_mask bit & telemetry per tick: V_PU_TICK_ID5(CarPuState* $a0, data_base $a1, car $a2, rb $a3)."""
+    words: list[int] = []
+    labels: dict[str, int] = {}
+    fixups: list[tuple[int, str, int, int]] = []
+
+    def emit(w: int) -> int:
+        idx = len(words)
+        words.append(w)
+        return idx
+
+    def branch_beq(rs: int, rt: int, target: str) -> None:
+        idx = emit(0)
+        fixups.append((idx, target, rs, rt))
+
+    # Recover car_idx = (($a0 - $a1 - 0x80) >> 5), bit = 1 << car_idx
+    emit(_mips_subu(8, 4, 5))
+    emit(_mips_addiu(8, 8, -0x80))
+    emit(_mips_srl(8, 8, 5))
+    emit(_mips_addiu(9, 0, 1))
+    emit(_mips_sllv(9, 9, 8))
+    emit(_mips_lui(10, (V_V03_DATA_BASE >> 16) & 0xFFFF))
+    emit(_mips_ori(10, 10, V_V03_DATA_BASE & 0xFFFF))
+    emit(_mips_lw(11, 0x20, 10))
+    emit(_mips_lw(2, 0x04, 4))       # remaining_timer
+    branch_beq(2, 0, "clear_mask")
+    emit(0)
+    emit(_mips_or(11, 11, 9))
+    emit(_mips_sw(11, 0x20, 10))
+    emit(_mips_lw(2, 0x1CC, 5))
+    emit(_mips_addiu(2, 2, 1))
+    emit(_mips_sw(2, 0x1CC, 5))      # id5_ghost_ticks++
+    emit(_mips_jr(31))
+    emit(0)
+
+    labels["clear_mask"] = len(words)
+    emit(_mips_nor(9, 9, 0))
+    emit(_mips_and(11, 11, 9))
+    emit(_mips_sw(11, 0x20, 10))
+    emit(_mips_jr(31))
+    emit(0)
+
+    for idx, target, rs, rt in fixups:
+        words[idx] = _mips_beq(rs, rt, labels[target] - (idx + 1))
+
+    if V_PU_TICK_ID5 + len(words) * 4 > V_PU_TICK_ID5_END:
+        raise ValueError(
+            f"PU_Tick_ID5 ({len(words) * 4} B) overflows 0x{V_PU_TICK_ID5_END:08x}"
+        )
+    return words
+
+
+def _build_pu_ghost_collide_hook() -> list[int]:
+    """Skip QueueCarCollisionPair(bodyA $a0, bodyB $a1) when either car has Phase Ghost active."""
+    words: list[int] = []
+    labels: dict[str, int] = {}
+    fixups: list[tuple[int, str, str, int, int]] = []
+
+    def emit(w: int) -> int:
+        idx = len(words)
+        words.append(w)
+        return idx
+
+    def branch(op_kind: str, rs: int, rt: int, target: str) -> None:
+        idx = emit(0)
+        fixups.append((idx, op_kind, target, rs, rt))
+
+    emit(_mips_lui(8, (V_V03_DATA_BASE >> 16) & 0xFFFF))
+    emit(_mips_ori(8, 8, V_V03_DATA_BASE & 0xFFFF))
+    emit(_mips_lw(9, 0x20, 8))       # phase_ghost_mask
+    branch("beq", 9, 0, "pass")
+    emit(_mips_lw(10, 2592, 28))     # num_cars
+    branch("beq", 10, 0, "pass")
+    emit(_mips_slti(2, 10, 9))
+    branch("bne", 2, 0, "nc_ok")
+    emit(_mips_addiu(11, 28, 2608))  # &all_cars[0]
+    emit(_mips_addiu(10, 0, 8))
+    labels["nc_ok"] = len(words)
+    emit(_mips_addiu(12, 0, 1))
+
+    labels["car_loop"] = len(words)
+    emit(_mips_and(2, 9, 12))
+    branch("beq", 2, 0, "next_car")
+    emit(_mips_lw(13, 0, 11))        # all_cars[i]
+    branch("beq", 13, 0, "next_car")
+    emit(0)
+    emit(_mips_lw(14, 0xA8, 13))     # car->physics/collider body*
+    branch("beq", 14, 4, "phased")
+    emit(0)
+    branch("beq", 14, 5, "phased")
+    emit(0)
+
+    labels["next_car"] = len(words)
+    emit(_mips_sll(12, 12, 1))
+    emit(_mips_addiu(10, 10, -1))
+    branch("bne", 10, 0, "car_loop")
+    emit(_mips_addiu(11, 11, 4))
+
+    labels["pass"] = len(words)
+    emit(_mips_j(V_QUEUE_COLLIDE_FN))
+    emit(0)
+
+    labels["phased"] = len(words)
+    emit(_mips_lui(8, (V_V03_PU_DATA_BASE >> 16) & 0xFFFF))
+    emit(_mips_ori(8, 8, V_V03_PU_DATA_BASE & 0xFFFF))
+    emit(_mips_lw(2, 0x1D0, 8))
+    emit(_mips_addiu(2, 2, 1))
+    emit(_mips_sw(2, 0x1D0, 8))
+    emit(_mips_jr(31))
+    emit(0)
+
+    for idx, op_kind, target, rs, rt in fixups:
+        off = labels[target] - (idx + 1)
+        words[idx] = _mips_beq(rs, rt, off) if op_kind == "beq" else _mips_bne(rs, rt, off)
+
+    if V_PU_GHOST_COLLIDE_HOOK + len(words) * 4 > V_PU_GHOST_COLLIDE_HOOK_END:
+        raise ValueError(
+            f"PU_Ghost_Collide_Hook ({len(words) * 4} B) overflows 0x{V_PU_GHOST_COLLIDE_HOOK_END:08x}"
+        )
+    return words
 
 
 def _build_p1_autodrive() -> tuple[list[int], list[int], list[int]]:
@@ -2073,7 +2254,7 @@ def apply_gameplay(
             _write_u32(elf, V_MOD_FRAME_TICK + idx_w * 4, word)
         _write_u32(elf, V_UPDATE_ALL_CARS_CALL, _mips_jal(V_MOD_FRAME_TICK))
 
-    # 7. Position-Weighted Custom Power-Up Pool + Grapple + Slam + Stunt Overclock + Turbo Leech
+    # 7. Position-Weighted Custom Power-Up Pool + Grapple + Slam + Stunt Overclock + Turbo Leech + Phase Ghost
     if pu_enabled:
         _expect_u32(elf, V_FIRE_POWERUP_CALL, 0x0C05FF4C, "FirePowerUp hook")
         _expect_u32(elf, V_PU_TICK_EXT, 0x27BDFF20, "v0.3 power-up tick_ext cave guard")
@@ -2082,6 +2263,10 @@ def apply_gameplay(
         _expect_u32(elf, V_PU_TICK_ID3, 0x27BDFFD0, "v0.3 power-up tick_id3 cave guard")
         _expect_u32(elf, V_PU_TICK_ID4, 0x27BDFFB0, "v0.3 power-up tick_id4 cave guard")
         _expect_u32(elf, V_PU_TICK_ID4_POST, 0x27BDFFC0, "v0.3 power-up tick_id4_post cave guard")
+        _expect_u32(elf, V_PU_TICK_ID5, 0x27BDFFD0, "v0.3 power-up tick_id5 cave guard")
+        _expect_u32(elf, V_PU_GHOST_COLLIDE_HOOK, 0x27BDFFF0, "v0.3 ghost collide hook cave guard")
+        _expect_u32(elf, V_QUEUE_COLLIDE_CALL_1, 0x0C054B68, "QueueCarCollisionPair call 1")
+        _expect_u32(elf, V_QUEUE_COLLIDE_CALL_2, 0x0C054B68, "QueueCarCollisionPair call 2")
         _expect_u32(elf, V_V03_PU_DATA_STUB, 0x27BDFF50, "v0.3 power-up data guard stub")
         _expect_u32(elf, V_P1_PU_AUTOFIRE, 0x27BDFF70, "v0.3 power-up cave guard")
         _expect_u32(elf, V_PU_FRAME_TICK, 0x27BDFFA0, "v0.3 power-up tick cave guard")
@@ -2159,6 +2344,9 @@ def apply_gameplay(
             tl_gain,
             tl_max_spd * tl_max_spd,
         )
+        pg = pu_cfg.get("phase_ghost") or {}
+        pg_dur = int(pg.get("duration_frames", 240))
+        struct.pack_into("<I", elf, pu_off + 0x1C4, pg_dur)
         t_lead, t_trail = _build_pu_weight_tables(enabled_mask)
         elf[pu_off + 0x180 : pu_off + 0x190] = t_lead
         elf[pu_off + 0x190 : pu_off + 0x1A0] = t_trail
@@ -2200,6 +2388,16 @@ def apply_gameplay(
             _write_u32(elf, V_PU_TICK_ID4 + idx_w * 4, word)
         for idx_w, word in enumerate(pu_id4_post):
             _write_u32(elf, V_PU_TICK_ID4_POST + idx_w * 4, word)
+
+        pu_id5_words = _build_pu_tick_id5()
+        for idx_w, word in enumerate(pu_id5_words):
+            _write_u32(elf, V_PU_TICK_ID5 + idx_w * 4, word)
+
+        ghost_hook_words = _build_pu_ghost_collide_hook()
+        for idx_w, word in enumerate(ghost_hook_words):
+            _write_u32(elf, V_PU_GHOST_COLLIDE_HOOK + idx_w * 4, word)
+        _write_u32(elf, V_QUEUE_COLLIDE_CALL_1, _mips_jal(V_PU_GHOST_COLLIDE_HOOK))
+        _write_u32(elf, V_QUEUE_COLLIDE_CALL_2, _mips_jal(V_PU_GHOST_COLLIDE_HOOK))
 
         applied.append(f"custom_powerups(mask=0x{enabled_mask:02x})")
 

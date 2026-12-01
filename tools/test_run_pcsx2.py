@@ -246,7 +246,14 @@ def _read_race_telemetry(live: live_mem.Live, ee_base: int) -> dict:
         pu_stunt_air_ticks,
         pu_leech_fires,
     ) = struct.unpack("<16I", pu_raw)
-    pu_leech_ticks = struct.unpack("<I", live.read_host(ee_base + VADDR_PU_DATA + 0x1C0, 4))[0]
+    pu_ext_raw = live.read_host(ee_base + VADDR_PU_DATA + 0x1C0, 20)
+    (
+        pu_leech_ticks,
+        _ghost_dur,
+        pu_ghost_fires,
+        pu_ghost_ticks,
+        pu_ghost_car_phases,
+    ) = struct.unpack("<5I", pu_ext_raw)
 
     return {
         "game_state": game_state,
@@ -284,6 +291,9 @@ def _read_race_telemetry(live: live_mem.Live, ee_base: int) -> dict:
         "pu_stunt_air_ticks": pu_stunt_air_ticks,
         "pu_leech_fires": pu_leech_fires,
         "pu_leech_ticks": pu_leech_ticks,
+        "pu_ghost_fires": pu_ghost_fires,
+        "pu_ghost_ticks": pu_ghost_ticks,
+        "pu_ghost_car_phases": pu_ghost_car_phases,
     }
 
 
@@ -580,7 +590,7 @@ def run_test(
                             f"  t={elapsed:5.1f}s gs={gs} fe={fs} sc={tel['showcase']} "
                             f"track={tel['track']} lap={tel['p1_lap']} rank={tel['p1_rank']} "
                             f"fin={tel['p1_finish_t']} hits={tel['obs_hits']}({tel['obs_p1_hits']}/{tel['obs_ai_hits']}) "
-                            f"pu=ret:{tel['pu_retail']}/cus:{tel['pu_custom']}(p1={tel['pu_p1']},ai={tel['pu_ai']},grp={tel['pu_grapple_fires']},slm={tel['pu_slam_fires']},stu={tel['pu_stunt_fires']},lch={tel['pu_leech_fires']})"
+                            f"pu=ret:{tel['pu_retail']}/cus:{tel['pu_custom']}(p1={tel['pu_p1']},ai={tel['pu_ai']},grp={tel['pu_grapple_fires']},slm={tel['pu_slam_fires']},stu={tel['pu_stunt_fires']},lch={tel['pu_leech_fires']},ghs={tel['pu_ghost_fires']})"
                         )
 
                     if race_start_t is not None:
@@ -721,6 +731,7 @@ def run_test(
                     "slam": "pu_slam_fires",
                     "stunt": "pu_stunt_fires",
                     "leech": "pu_leech_fires",
+                    "ghost": "pu_ghost_fires",
                 }.get(require_pu)
                 assert pu_field and last_tel.get(pu_field, 0) > 0, (
                     f"Expected {require_pu} activations ({pu_field}) > 0 during 3-lap race, got {last_tel}"
@@ -765,7 +776,9 @@ def run_test(
                 f"ground={last_tel['pu_slam_ground']}, td={last_tel['pu_slam_touchdowns']}) "
                 f"stunt=(fires={last_tel['pu_stunt_fires']}, lifts={last_tel['pu_stunt_lifts']}, "
                 f"air_ticks={last_tel['pu_stunt_air_ticks']}) "
-                f"leech=(fires={last_tel['pu_leech_fires']}, siphon_ticks={last_tel['pu_leech_ticks']})"
+                f"leech=(fires={last_tel['pu_leech_fires']}, siphon_ticks={last_tel['pu_leech_ticks']}) "
+                f"ghost=(fires={last_tel['pu_ghost_fires']}, ticks={last_tel['pu_ghost_ticks']}, "
+                f"car_phases={last_tel['pu_ghost_car_phases']})"
             )
         print(f"  arch[3] (The Banger) : accel={ram_info['arch3_accel']} air={ram_info['arch3_air']} ui={ram_info['arch3_ui']}")
         print(f"  arch[6] (Road Trip)  : drag={ram_info['arch6_drag']} mass={ram_info['arch6_mass']} ui={ram_info['arch6_ui']}")
