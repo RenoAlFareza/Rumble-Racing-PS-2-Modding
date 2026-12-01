@@ -244,8 +244,9 @@ def _read_race_telemetry(live: live_mem.Live, ee_base: int) -> dict:
         pu_stunt_fires,
         pu_stunt_lifts,
         pu_stunt_air_ticks,
-        _pu_res,
+        pu_leech_fires,
     ) = struct.unpack("<16I", pu_raw)
+    pu_leech_ticks = struct.unpack("<I", live.read_host(ee_base + VADDR_PU_DATA + 0x1C0, 4))[0]
 
     return {
         "game_state": game_state,
@@ -281,6 +282,8 @@ def _read_race_telemetry(live: live_mem.Live, ee_base: int) -> dict:
         "pu_stunt_fires": pu_stunt_fires,
         "pu_stunt_lifts": pu_stunt_lifts,
         "pu_stunt_air_ticks": pu_stunt_air_ticks,
+        "pu_leech_fires": pu_leech_fires,
+        "pu_leech_ticks": pu_leech_ticks,
     }
 
 
@@ -480,6 +483,7 @@ def run_test(
     close_after: bool = False,
     full_race: bool = False,
     timeout_s: float = 300.0,
+    require_pu: str | None = None,
 ) -> dict:
     if not os.path.exists(EXE):
         raise FileNotFoundError(f"PCSX2 not found: {EXE}")
@@ -576,7 +580,7 @@ def run_test(
                             f"  t={elapsed:5.1f}s gs={gs} fe={fs} sc={tel['showcase']} "
                             f"track={tel['track']} lap={tel['p1_lap']} rank={tel['p1_rank']} "
                             f"fin={tel['p1_finish_t']} hits={tel['obs_hits']}({tel['obs_p1_hits']}/{tel['obs_ai_hits']}) "
-                            f"pu=ret:{tel['pu_retail']}/cus:{tel['pu_custom']}(p1={tel['pu_p1']},ai={tel['pu_ai']},grp={tel['pu_grapple_fires']},slm={tel['pu_slam_fires']},stu={tel['pu_stunt_fires']})"
+                            f"pu=ret:{tel['pu_retail']}/cus:{tel['pu_custom']}(p1={tel['pu_p1']},ai={tel['pu_ai']},grp={tel['pu_grapple_fires']},slm={tel['pu_slam_fires']},stu={tel['pu_stunt_fires']},lch={tel['pu_leech_fires']})"
                         )
 
                     if race_start_t is not None:
@@ -701,15 +705,26 @@ def run_test(
             assert last_tel and last_tel["obs_hits"] > 0, (
                 f"Expected obs_hits > 0 during 3-lap race, got {last_tel}"
             )
-            assert last_tel["pu_retail"] > 0, (
-                f"Expected retail power-ups > 0 during 3-lap race, got {last_tel}"
-            )
             assert last_tel["pu_p1"] > 0 and last_tel["pu_ai"] > 0, (
                 f"Expected both P1 and AI custom power-up activations > 0, got {last_tel}"
             )
-            assert last_tel["pu_stunt_fires"] > 0, (
-                f"Expected Stunt Overclock activations > 0 during 3-lap race, got {last_tel}"
-            )
+            if require_pu is None:
+                assert last_tel["pu_retail"] > 0, (
+                    f"Expected retail power-ups > 0 during 3-lap race, got {last_tel}"
+                )
+                assert last_tel["pu_custom"] > 0, (
+                    f"Expected custom power-ups > 0 during 3-lap race, got {last_tel}"
+                )
+            else:
+                pu_field = {
+                    "grapple": "pu_grapple_fires",
+                    "slam": "pu_slam_fires",
+                    "stunt": "pu_stunt_fires",
+                    "leech": "pu_leech_fires",
+                }.get(require_pu)
+                assert pu_field and last_tel.get(pu_field, 0) > 0, (
+                    f"Expected {require_pu} activations ({pu_field}) > 0 during 3-lap race, got {last_tel}"
+                )
 
             frame_info = race_shots.get("01_grid_start") or next(iter(race_shots.values()), None)
         else:
@@ -749,7 +764,8 @@ def run_test(
                 f"slam=(fires={last_tel['pu_slam_fires']}, air={last_tel['pu_slam_air']}, "
                 f"ground={last_tel['pu_slam_ground']}, td={last_tel['pu_slam_touchdowns']}) "
                 f"stunt=(fires={last_tel['pu_stunt_fires']}, lifts={last_tel['pu_stunt_lifts']}, "
-                f"air_ticks={last_tel['pu_stunt_air_ticks']})"
+                f"air_ticks={last_tel['pu_stunt_air_ticks']}) "
+                f"leech=(fires={last_tel['pu_leech_fires']}, siphon_ticks={last_tel['pu_leech_ticks']})"
             )
         print(f"  arch[3] (The Banger) : accel={ram_info['arch3_accel']} air={ram_info['arch3_air']} ui={ram_info['arch3_ui']}")
         print(f"  arch[6] (Road Trip)  : drag={ram_info['arch6_drag']} mass={ram_info['arch6_mass']} ui={ram_info['arch6_ui']}")
@@ -799,12 +815,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--close", action="store_true", help="Close PCSX2 after verification")
     ap.add_argument("--full-race", action="store_true", help="Monitor full 3-lap auto-race to completion")
     ap.add_argument("--timeout", type=float, default=300.0, help="Timeout in seconds for --full-race")
+    ap.add_argument(
+        "--require-pu",
+        choices=["grapple", "slam", "stunt", "leech", "ghost"],
+        default=None,
+        help="Require a specific custom power-up to fire > 0 times during --full-race",
+    )
     args = ap.parse_args(argv)
     run_test(
         image_path=args.image,
         close_after=args.close,
         full_race=args.full_race,
         timeout_s=args.timeout,
+        require_pu=args.require_pu,
     )
     return 0
 

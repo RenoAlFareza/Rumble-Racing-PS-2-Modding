@@ -67,6 +67,10 @@ V_PU_ACTIVATE_EXT = 0x0010E0A0
 V_PU_ACTIVATE_EXT_END = 0x0010E18C
 V_PU_TICK_ID3 = 0x00117C98
 V_PU_TICK_ID3_END = 0x00117D78
+V_PU_TICK_ID4 = 0x00110D70
+V_PU_TICK_ID4_END = 0x00110E40
+V_PU_TICK_ID4_POST = 0x00110E40
+V_PU_TICK_ID4_POST_END = 0x00110EEC
 
 V_LANG_SELECT_WAIT = 0x00168520
 V_LANG_SEL_WAIT = 0x001686D4
@@ -540,7 +544,7 @@ def _build_pu_weight_tables(enabled_mask: int) -> tuple[bytes, bytes]:
         1: (5, 9),    # Slipstream Grapple
         2: (11, 7),   # Gravity Slam
         3: (6, 6),    # Stunt Overclock
-        4: (3, 7),    # Turbo Leech
+        4: (5, 9),    # Turbo Leech
         5: (6, 5),    # Phase Ghost
     }
 
@@ -856,16 +860,23 @@ def _build_pu_fire_hook() -> list[int]:
     branch("beq", 0, 0, "play_sfx")
     emit(_mips_ori(2, 2, 0x999A))   # pitch 1.2f
     labels["chk_sfx2"] = len(words)
-    branch("bne", 18, 2, "sfx_stunt")
-    emit(0)
+    branch("bne", 18, 2, "chk_sfx3")
+    emit(_mips_addiu(2, 0, 3))
     emit(_mips_addiu(4, 0, 293))
     emit(_mips_lui(2, 0x3F59))
     branch("beq", 0, 0, "play_sfx")
     emit(_mips_ori(2, 2, 0x999A))   # pitch 0.85f
-    labels["sfx_stunt"] = len(words)
+    labels["chk_sfx3"] = len(words)
+    branch("bne", 18, 2, "sfx_leech")
+    emit(0)
     emit(_mips_addiu(4, 0, 289))
     emit(_mips_lui(2, 0x3FB9))
+    branch("beq", 0, 0, "play_sfx")
     emit(_mips_ori(2, 2, 0x999A))   # pitch 1.45f
+    labels["sfx_leech"] = len(words)
+    emit(_mips_addiu(4, 0, 292))
+    emit(_mips_lui(2, 0x3FCC))
+    emit(_mips_ori(2, 2, 0xCCCD))   # pitch 1.60f
     labels["play_sfx"] = len(words)
     emit(_mips_mtc1(2, 13))
     emit(_mips_lui(2, 0x3F80))
@@ -1152,12 +1163,9 @@ def _build_pu_tick_ext() -> list[int]:
     emit(_mips_addu(19, 7, 0))  # $s3 = remaining_timer
 
     emit(_mips_lw(8, 0x00, 17))
-    emit(_mips_addiu(2, 0, 2))
-    branch("beq", 8, 2, "valid_ext")
-    emit(_mips_addiu(2, 0, 3))
-    branch("bne", 8, 2, "epilogue")
+    emit(_mips_slti(2, 8, 2))
+    branch("bne", 2, 0, "epilogue")
     emit(0)
-    labels["valid_ext"] = len(words)
 
     emit(_mips_sll(2, 16, 2))
     emit(_mips_addu(2, 28, 2))
@@ -1174,11 +1182,12 @@ def _build_pu_tick_ext() -> list[int]:
     branch("beq", 12, 0, "clear_state")
     emit(0)
 
-    emit(_mips_addiu(2, 0, 3))
-    branch("bne", 8, 2, "do_id2_slam")
+    emit(_mips_addiu(2, 0, 2))
+    branch("beq", 8, 2, "do_id2_slam")
+    emit(0)
     emit(_mips_addu(4, 17, 0))
     emit(_mips_addu(5, 18, 0))
-    emit(_mips_addu(6, 21, 0))
+    emit(_mips_addu(6, 20, 0))       # $a2 = car
     emit(_mips_jal(V_PU_TICK_ID3))
     emit(_mips_addu(7, 12, 0))
     branch("beq", 0, 0, "tick_timer_check")
@@ -1312,20 +1321,34 @@ def _build_pu_activate_ext() -> list[int]:
     emit(_mips_sw(0, 0x0C, 12))
 
     emit(_mips_addiu(2, 0, 3))
+    branch("beq", 6, 2, "do_id3")
+    emit(_mips_addiu(2, 0, 4))
     branch("bne", 6, 2, "done")
     emit(0)
 
+    # ID 4: Turbo Leech (3s close-proximity speed siphon)
+    emit(_mips_lw(2, 0x7C, 7))
+    emit(_mips_addiu(2, 2, 1))
+    emit(_mips_sw(2, 0x7C, 7))
+    emit(_mips_sw(6, 0x00, 12))      # active_id = 4
+    emit(_mips_lw(2, 0x1AC, 7))
+    branch("beq", 0, 0, "set_glow")
+    emit(_mips_sw(2, 0x04, 12))      # duration_frames
+
     # ID 3: Stunt Overclock (6s jump lift + air spin overclock)
+    labels["do_id3"] = len(words)
     emit(_mips_lw(2, 0x70, 7))
     emit(_mips_addiu(2, 2, 1))
     emit(_mips_sw(2, 0x70, 7))
     emit(_mips_sw(6, 0x00, 12))      # active_id = 3
     emit(_mips_lw(2, 0x38, 7))
     emit(_mips_sw(2, 0x04, 12))      # duration_frames
+
+    labels["set_glow"] = len(words)
     emit(_mips_lw(8, 236, 4))
     branch("beq", 8, 0, "done")
     emit(0)
-    emit(_mips_lui(2, 0x3E80))       # 0.25f active overclock visual
+    emit(_mips_lui(2, 0x3E80))       # 0.25f active custom power-up visual
     emit(_mips_sw(2, 2616, 8))
 
     labels["done"] = len(words)
@@ -1344,7 +1367,7 @@ def _build_pu_activate_ext() -> list[int]:
 
 
 def _build_pu_tick_id3() -> list[int]:
-    """Handle per-frame Stunt Overclock physics: V_PU_TICK_ID3(CarPuState* $a0, data_base $a1, cp $a2, rb $a3)."""
+    """Dispatch ID 3 (Stunt Overclock) and ID 4 (Turbo Leech): V_PU_TICK_ID3(CarPuState* $a0, data_base $a1, car $a2, rb $a3)."""
     words: list[int] = []
     labels: dict[str, int] = {}
     fixups: list[tuple[int, str, str, int, int]] = []
@@ -1358,8 +1381,18 @@ def _build_pu_tick_id3() -> list[int]:
         idx = emit(0)
         fixups.append((idx, op_kind, target, rs, rt))
 
-    # Leaf function: $4=CarPuState*, $5=data_base, $6=cp, $7=rb
-    emit(_mips_lbu(8, 2583, 6))      # air = cp->0xA17
+    # Leaf dispatcher: $4=CarPuState*, $5=data_base, $6=car, $7=rb
+    emit(_mips_lw(2, 0x00, 4))       # active_id
+    emit(_mips_addiu(3, 0, 4))
+    branch("bne", 2, 3, "chk_id3")
+    emit(_mips_addiu(3, 0, 3))
+    emit(_mips_j(V_PU_TICK_ID4))
+    emit(0)
+    labels["chk_id3"] = len(words)
+    branch("bne", 2, 3, "done")
+    emit(_mips_lw(10, 236, 6))       # $10 = cp = car->236
+
+    emit(_mips_lbu(8, 2583, 10))     # air = cp->0xA17
     emit(_mips_lw(9, 0x0C, 4))       # prev_air
     branch("beq", 8, 0, "done")
     emit(_mips_sw(8, 0x0C, 4))       # delay slot: update prev_air
@@ -1422,6 +1455,143 @@ def _build_pu_tick_id3() -> list[int]:
             f"PU_Tick_ID3 ({len(words) * 4} B) overflows 0x{V_PU_TICK_ID3_END:08x}"
         )
     return words
+
+
+def _build_pu_tick_id4() -> tuple[list[int], list[int]]:
+    """Handle per-frame Turbo Leech proximity siphon: V_PU_TICK_ID4(CarPuState* $a0, data_base $a1, car $a2, rb $a3)."""
+    words: list[int] = []
+    labels: dict[str, int] = {}
+    fixups: list[tuple[int, str, str, int, int]] = []
+
+    def emit(w: int) -> int:
+        idx = len(words)
+        words.append(w)
+        return idx
+
+    def branch(op_kind: str, rs: int, rt: int, target: str) -> None:
+        idx = emit(0)
+        fixups.append((idx, op_kind, target, rs, rt))
+
+    # Rival proximity scan & drain loop ($6 = user car, $7 = user rb, $5 = data_base)
+    emit(_mips_lw(8, 2592, 28))      # num_cars
+    emit(_mips_slti(2, 8, 9))
+    branch("bne", 2, 0, "num_ok")
+    emit(_mips_lwc1(0, 64, 7))       # delay: user x
+    emit(_mips_addiu(8, 0, 8))
+    labels["num_ok"] = len(words)
+    emit(_mips_lwc1(1, 72, 7))       # user z
+    emit(_mips_lwc1(8, 0x1B0, 5))    # leech_radius_sq
+    emit(_mips_lwc1(9, 0x1B4, 5))    # leech_drain_mult
+    emit(_mips_addiu(9, 28, 2608))   # &all_cars[0]
+    emit(_mips_addiu(15, 0, 0))      # siphoned_any = 0
+
+    labels["loop"] = len(words)
+    branch("beq", 8, 0, "after_loop")
+    emit(_mips_addiu(8, 8, -1))
+    emit(_mips_lw(10, 0, 9))         # rcar
+    branch("beq", 10, 0, "loop")
+    emit(_mips_addiu(9, 9, 4))
+    branch("beq", 10, 6, "loop")     # skip self
+    emit(_mips_lw(2, 268, 10))       # finished / dead
+    branch("bne", 2, 0, "loop")
+    emit(_mips_lw(11, 236, 10))      # rcp
+    branch("beq", 11, 0, "loop")
+    emit(0)
+    emit(_mips_lw(12, 12, 11))       # rrb
+    branch("beq", 12, 0, "loop")
+    emit(0)
+
+    # dist_sq = (rx - ux)^2 + (rz - uz)^2
+    emit(_mips_lwc1(2, 64, 12))
+    emit(_mips_sub_s(2, 2, 0))
+    emit(_mips_mul_s(2, 2, 2))
+    emit(_mips_lwc1(3, 72, 12))
+    emit(_mips_sub_s(3, 3, 1))
+    emit(_mips_mul_s(3, 3, 3))
+    emit(_mips_add_s(2, 2, 3))
+    emit(_mips_c_le_s(2, 8))
+    emit(0)
+    branch("bc1f", 0, 0, "loop")
+    emit(_mips_lwc1(4, 96, 12))      # delay: rrb->vx (safe since $12 != 0)
+    emit(_mips_mul_s(4, 4, 9))
+    emit(_mips_swc1(4, 96, 12))
+    emit(_mips_lwc1(5, 104, 12))     # rrb->vz
+    emit(_mips_mul_s(5, 5, 9))
+    emit(_mips_swc1(5, 104, 12))
+    branch("beq", 0, 0, "loop")
+    emit(_mips_addiu(15, 0, 1))
+
+    labels["after_loop"] = len(words)
+    branch("beq", 15, 0, "done_head")
+    emit(0)
+    emit(_mips_j(V_PU_TICK_ID4_POST))
+    emit(0)
+    labels["done_head"] = len(words)
+    emit(_mips_jr(31))
+    emit(0)
+
+    for idx, op_kind, target, rs, rt in fixups:
+        off = labels[target] - (idx + 1)
+        if op_kind == "beq":
+            words[idx] = _mips_beq(rs, rt, off)
+        elif op_kind == "bne":
+            words[idx] = _mips_bne(rs, rt, off)
+        elif op_kind == "bc1f":
+            words[idx] = _mips_bc1f(off)
+        else:
+            raise ValueError(f"Unknown branch op: {op_kind}")
+
+    if V_PU_TICK_ID4 + len(words) * 4 > V_PU_TICK_ID4_END:
+        raise ValueError(
+            f"PU_Tick_ID4 ({len(words) * 4} B) overflows 0x{V_PU_TICK_ID4_END:08x}"
+        )
+
+    post_words: list[int] = []
+    post_labels: dict[str, int] = {}
+    post_fixups: list[tuple[int, str, str]] = []
+
+    def pemit(w: int) -> int:
+        idx = len(post_words)
+        post_words.append(w)
+        return idx
+
+    def pbranch(op_kind: str, target: str) -> None:
+        idx = pemit(0)
+        post_fixups.append((idx, op_kind, target))
+
+    # User siphon telemetry & speed-capped horizontal boost ($5=data_base, $7=user rb)
+    pemit(_mips_lw(2, 0x1C0, 5))
+    pemit(_mips_addiu(2, 2, 1))
+    pemit(_mips_sw(2, 0x1C0, 5))      # id4_leech_siphon_ticks++
+    pemit(_mips_lwc1(2, 96, 7))
+    pemit(_mips_lwc1(3, 104, 7))
+    pemit(_mips_mul_s(4, 2, 2))
+    pemit(_mips_mul_s(5, 3, 3))
+    pemit(_mips_add_s(4, 4, 5))
+    pemit(_mips_lwc1(6, 0x1BC, 5))    # leech_max_spd_sq
+    pemit(_mips_c_le_s(6, 4))
+    pemit(_mips_lwc1(7, 0x1B8, 5))    # delay: leech_gain_mult
+    pbranch("bc1t", "done_post")
+    pemit(_mips_mul_s(2, 2, 7))
+    pemit(_mips_swc1(2, 96, 7))
+    pemit(_mips_mul_s(3, 3, 7))
+    pemit(_mips_swc1(3, 104, 7))
+    post_labels["done_post"] = len(post_words)
+    pemit(_mips_jr(31))
+    pemit(0)
+
+    for idx, op_kind, target in post_fixups:
+        off = post_labels[target] - (idx + 1)
+        if op_kind == "bc1t":
+            post_words[idx] = _mips_bc1t(off)
+        else:
+            raise ValueError(f"Unknown branch op: {op_kind}")
+
+    if V_PU_TICK_ID4_POST + len(post_words) * 4 > V_PU_TICK_ID4_POST_END:
+        raise ValueError(
+            f"PU_Tick_ID4_Post ({len(post_words) * 4} B) overflows 0x{V_PU_TICK_ID4_POST_END:08x}"
+        )
+    return words, post_words
 
 
 def _build_p1_autodrive() -> tuple[list[int], list[int], list[int]]:
@@ -1903,13 +2073,15 @@ def apply_gameplay(
             _write_u32(elf, V_MOD_FRAME_TICK + idx_w * 4, word)
         _write_u32(elf, V_UPDATE_ALL_CARS_CALL, _mips_jal(V_MOD_FRAME_TICK))
 
-    # 7. Position-Weighted Custom Power-Up Pool + Grapple + Slam + Stunt Overclock
+    # 7. Position-Weighted Custom Power-Up Pool + Grapple + Slam + Stunt Overclock + Turbo Leech
     if pu_enabled:
         _expect_u32(elf, V_FIRE_POWERUP_CALL, 0x0C05FF4C, "FirePowerUp hook")
         _expect_u32(elf, V_PU_TICK_EXT, 0x27BDFF20, "v0.3 power-up tick_ext cave guard")
         _expect_u32(elf, V_PU_ACTIVATE, 0x27BDFF60, "v0.3 power-up activate cave guard")
         _expect_u32(elf, V_PU_ACTIVATE_EXT, 0x27BDFFA0, "v0.3 power-up activate_ext cave guard")
         _expect_u32(elf, V_PU_TICK_ID3, 0x27BDFFD0, "v0.3 power-up tick_id3 cave guard")
+        _expect_u32(elf, V_PU_TICK_ID4, 0x27BDFFB0, "v0.3 power-up tick_id4 cave guard")
+        _expect_u32(elf, V_PU_TICK_ID4_POST, 0x27BDFFC0, "v0.3 power-up tick_id4_post cave guard")
         _expect_u32(elf, V_V03_PU_DATA_STUB, 0x27BDFF50, "v0.3 power-up data guard stub")
         _expect_u32(elf, V_P1_PU_AUTOFIRE, 0x27BDFF70, "v0.3 power-up cave guard")
         _expect_u32(elf, V_PU_FRAME_TICK, 0x27BDFFA0, "v0.3 power-up tick cave guard")
@@ -1971,6 +2143,22 @@ def apply_gameplay(
             st_lift,
         )
         struct.pack_into("<fff", elf, pu_off + 0x1A0, st_spin, st_omega * st_omega, st_min_vy)
+        tl = pu_cfg.get("turbo_leech") or {}
+        tl_dur = int(tl.get("duration_frames", 180))
+        tl_rad = float(tl.get("radius_m", 18.0))
+        tl_drain = float(tl.get("drain_mult", 0.992))
+        tl_gain = float(tl.get("gain_mult", 1.008))
+        tl_max_spd = float(tl.get("max_speed", 60.0))
+        struct.pack_into(
+            "<Iffff",
+            elf,
+            pu_off + 0x1AC,
+            tl_dur,
+            tl_rad * tl_rad,
+            tl_drain,
+            tl_gain,
+            tl_max_spd * tl_max_spd,
+        )
         t_lead, t_trail = _build_pu_weight_tables(enabled_mask)
         elf[pu_off + 0x180 : pu_off + 0x190] = t_lead
         elf[pu_off + 0x190 : pu_off + 0x1A0] = t_trail
@@ -2006,6 +2194,12 @@ def apply_gameplay(
         pu_id3_words = _build_pu_tick_id3()
         for idx_w, word in enumerate(pu_id3_words):
             _write_u32(elf, V_PU_TICK_ID3 + idx_w * 4, word)
+
+        pu_id4_head, pu_id4_post = _build_pu_tick_id4()
+        for idx_w, word in enumerate(pu_id4_head):
+            _write_u32(elf, V_PU_TICK_ID4 + idx_w * 4, word)
+        for idx_w, word in enumerate(pu_id4_post):
+            _write_u32(elf, V_PU_TICK_ID4_POST + idx_w * 4, word)
 
         applied.append(f"custom_powerups(mask=0x{enabled_mask:02x})")
 
