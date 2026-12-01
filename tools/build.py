@@ -183,17 +183,29 @@ def run_build(
     clean_glbl = extracted["GLBLDATA.PS2"]
     clean_da2 = extracted["DATA/LOCDA/DA2.TRK"]
 
-    print(f"[3/7] Applying Vanilla+ stats & Gameplay patches (Unlock / Nightmare AI / P1 AI)")
+    print(f"[3/7] Applying The Gauntlet Cyber Storm Chaos remix: {os.path.relpath(track_remix_yaml, _ROOT_DIR)}")
+    mod_da2 = os.path.join(tmp_dir, "DA2.TRK.mod")
+    da2_res = track_remix.apply_remix(clean_da2, mod_da2, track_remix_yaml)
+    solid_obstacles = da2_res.get("solid_obstacles", []) if da2_res.get("enabled") else []
+    if da2_res.get("enabled"):
+        print(
+            f"      DA2.TRK {da2_res['src_size']:,} -> {da2_res['dst_size']:,} b | "
+            f"actors={da2_res['total_placed']} (ground_hits={da2_res['ground_hits']}, solid={len(solid_obstacles)})"
+        )
+
+    print(f"[4/7] Applying Vanilla+ stats & Gameplay patches (Unlock / Nightmare AI / P1 AI / Obstacles)")
     mod_elf_step1 = os.path.join(tmp_dir, "SLES_501.20.stats")
     mod_elf = os.path.join(tmp_dir, "SLES_501.20.mod")
     stat_res = car_stats.apply_balance(clean_elf, mod_elf_step1, balance_yaml)
-    gp_res = gameplay_patch.apply_gameplay(mod_elf_step1, mod_elf, gameplay_yaml)
+    gp_res = gameplay_patch.apply_gameplay(
+        mod_elf_step1, mod_elf, gameplay_yaml, solid_obstacles=solid_obstacles
+    )
     print(
         f"      Stats: {len(stat_res['changes'])} fields | "
         f"Gameplay: {', '.join(gp_res['applied'])} (size={gp_res['size']:,} b)"
     )
 
-    print(f"[4/7] Applying custom Rookie liveries: {os.path.relpath(liveries_manifest, _ROOT_DIR)}")
+    print(f"[5/7] Applying custom Rookie liveries: {os.path.relpath(liveries_manifest, _ROOT_DIR)}")
     mod_glbl = os.path.join(tmp_dir, "GLBLDATA.PS2.mod")
     tex_res = glbldata.apply_liveries(clean_glbl, mod_glbl, liveries_manifest)
     vram_bytes = tex_res["vram"]["total_vram_bytes"]
@@ -202,15 +214,6 @@ def run_build(
         f"(GLBLDATA {tex_res['src_size']:,} -> {tex_res['dst_size']:,} b | "
         f"VRAM {vram_bytes / (1024 * 1024):.2f} MB / 4.00 MB)"
     )
-
-    print(f"[5/7] Applying The Gauntlet Cyber Storm Chaos remix: {os.path.relpath(track_remix_yaml, _ROOT_DIR)}")
-    mod_da2 = os.path.join(tmp_dir, "DA2.TRK.mod")
-    da2_res = track_remix.apply_remix(clean_da2, mod_da2, track_remix_yaml)
-    if da2_res.get("enabled"):
-        print(
-            f"      DA2.TRK {da2_res['src_size']:,} -> {da2_res['dst_size']:,} b | "
-            f"actors={da2_res['total_placed']} (ground_hits={da2_res['ground_hits']})"
-        )
 
     print("[6/7] Patching disc image -> dist/rumble_mod_test.bin/.cue")
     os.makedirs(dist_dir, exist_ok=True)

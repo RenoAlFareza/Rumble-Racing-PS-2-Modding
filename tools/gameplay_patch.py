@@ -30,10 +30,19 @@ V_SR_NOMERCY_LUI2 = 0x001896F8
 V_SR_NOMERCY_ORI = 0x001896FC
 
 V_P1_INPUT_HOOK = 0x00175608
+V_UPDATE_ALL_CARS_CALL = 0x001662BC
+V_UPDATE_ALL_CARS_FN = 0x0017B680
+V_PLAY_3D_SOUND = 0x001AD060
 V_CREATE_AI_TAIL = 0x0017A6A8
 V_AI_UPDATE_PATH = 0x00178970
 V_AI_COMPUTE_CTRL = 0x001794C0
 V_AI_CTRL_LOOP_BODY = 0x00176910
+
+V_MOD_FRAME_TICK = 0x001104F0
+V_MOD_FRAME_CAVE_END = 0x001107D8
+V_V03_DATA_STUB = 0x00110AE0
+V_V03_DATA_BASE = 0x00110AF0
+V_V03_DATA_CAVE_END = 0x00110D70
 
 V_LANG_SELECT_WAIT = 0x00168520
 V_LANG_SEL_WAIT = 0x001686D4
@@ -122,6 +131,334 @@ def _mips_jal(target: int) -> int:
 
 def _mips_jr(rs: int) -> int:
     return (rs << 21) | 0x08
+
+
+def _mips_sll(rd: int, rt: int, sa: int) -> int:
+    return (rt << 16) | (rd << 11) | ((sa & 31) << 6) | 0x00
+
+
+def _mips_srlv(rd: int, rt: int, rs: int) -> int:
+    return (rs << 21) | (rt << 16) | (rd << 11) | 0x06
+
+
+def _mips_andi(rt: int, rs: int, imm16: int) -> int:
+    return (0x0C << 26) | (rs << 21) | (rt << 16) | (imm16 & 0xFFFF)
+
+
+def _mips_or(rd: int, rs: int, rt: int) -> int:
+    return (rs << 21) | (rt << 16) | (rd << 11) | 0x25
+
+
+def _mips_slti(rt: int, rs: int, imm16: int) -> int:
+    return (0x0A << 26) | (rs << 21) | (rt << 16) | (imm16 & 0xFFFF)
+
+
+def _mips_add_s(fd: int, fs: int, ft: int) -> int:
+    return (0x11 << 26) | (0x10 << 21) | (ft << 16) | (fs << 11) | (fd << 6) | 0x00
+
+
+def _mips_sub_s(fd: int, fs: int, ft: int) -> int:
+    return (0x11 << 26) | (0x10 << 21) | (ft << 16) | (fs << 11) | (fd << 6) | 0x01
+
+
+def _mips_mul_s(fd: int, fs: int, ft: int) -> int:
+    return (0x11 << 26) | (0x10 << 21) | (ft << 16) | (fs << 11) | (fd << 6) | 0x02
+
+
+def _mips_neg_s(fd: int, fs: int) -> int:
+    return (0x11 << 26) | (0x10 << 21) | (fs << 11) | (fd << 6) | 0x07
+
+
+def _mips_c_le_s(fs: int, ft: int) -> int:
+    return (0x11 << 26) | (0x10 << 21) | (ft << 16) | (fs << 11) | 0x36
+
+
+def _mips_bc1f(offset: int) -> int:
+    return (0x11 << 26) | (0x08 << 21) | (0x00 << 16) | (offset & 0xFFFF)
+
+
+def _mips_mtc1(rt: int, fs: int) -> int:
+    return (0x11 << 26) | (0x04 << 21) | (rt << 16) | (fs << 11)
+
+
+def _build_mod_frame_tick() -> list[int]:
+    """Build per-frame car-vs-spiked-log collision and bounce/spin-out resolver."""
+    words: list[int] = []
+    labels: dict[str, int] = {}
+    fixups: list[tuple[int, str, str, int, int]] = []
+
+    def emit(w: int) -> int:
+        idx = len(words)
+        words.append(w)
+        return idx
+
+    def branch(op_kind: str, rs: int, rt: int, target: str) -> None:
+        idx = emit(0)
+        fixups.append((idx, op_kind, target, rs, rt))
+
+    # Prologue (128 bytes stack frame, 16-byte aligned)
+    emit(_mips_addiu(29, 29, -128))
+    emit(_mips_sq(31, 0x70, 29))
+    emit(_mips_sq(22, 0x60, 29))
+    emit(_mips_sq(21, 0x50, 29))
+    emit(_mips_sq(20, 0x40, 29))
+    emit(_mips_sq(19, 0x30, 29))
+    emit(_mips_sq(18, 0x20, 29))
+    emit(_mips_sq(17, 0x10, 29))
+    emit(_mips_sq(16, 0x00, 29))
+
+    # Call retail UpdateAllCars(dt_ms = $a0) first
+    emit(_mips_jal(V_UPDATE_ALL_CARS_FN))
+    emit(0)
+
+    # Only run during active racing (game_state == 4)
+    emit(_mips_lbu(2, 2452, 28))
+    emit(_mips_addiu(3, 0, 4))
+    branch("bne", 2, 3, "epilogue")
+    emit(0)
+
+    # $21 ($s5) = V_V03_DATA_BASE (0x0010D000)
+    emit(_mips_lui(21, (V_V03_DATA_BASE >> 16) & 0xFFFF))
+    emit(_mips_ori(21, 21, V_V03_DATA_BASE & 0xFFFF))
+
+    # $16 ($s0) = obstacle_count
+    emit(_mips_lw(16, 0x00, 21))
+    branch("beq", 16, 0, "epilogue")
+    emit(0)
+
+    # $17 ($s1) = track_key = (track_group << 8) | track_index
+    emit(_mips_lui(2, 0x0023))
+    emit(_mips_lbu(3, -12111, 2))
+    emit(_mips_lbu(4, -12110, 2))
+    emit(_mips_sll(3, 3, 8))
+    emit(_mips_or(17, 3, 4))
+
+    # $18 ($s2) = num_cars clamped to [0, 8] (matches 2592($gp) / 2608($gp) all-cars loop)
+    emit(_mips_lw(18, 2592, 28))
+    branch("beq", 18, 0, "epilogue")
+    emit(_mips_slti(2, 18, 9))
+    branch("bne", 2, 0, "cars_ok")
+    emit(0)
+    emit(_mips_addiu(18, 0, 8))
+
+    labels["cars_ok"] = len(words)
+    emit(_mips_addiu(19, 0, 0))  # $19 ($s3) = car_idx = 0
+
+    labels["car_loop"] = len(words)
+    branch("beq", 19, 18, "epilogue")
+    emit(_mips_sll(2, 19, 2))
+
+    # $11 ($t3) = V_V03_DATA_BASE + car_idx * 4 (slot base for cooldown/last_obs/grace)
+    emit(_mips_addu(11, 21, 2))
+    emit(_mips_lw(3, 0x200, 11))
+    branch("beq", 3, 0, "grace_done")
+    emit(0)
+    emit(_mips_addiu(3, 3, -1))
+    emit(_mips_sw(3, 0x200, 11))
+
+    labels["grace_done"] = len(words)
+    # Check/decrement global cooldown[car_idx] (+0x40)
+    emit(_mips_lw(3, 0x40, 11))
+    branch("beq", 3, 0, "cd_ready")
+    emit(0)
+    emit(_mips_addiu(3, 3, -1))
+    branch("beq", 0, 0, "next_car")
+    emit(_mips_sw(3, 0x40, 11))
+
+    labels["cd_ready"] = len(words)
+    # Skip cars currently shielded by Phase Ghost bitmask (+0x20)
+    emit(_mips_lw(3, 0x20, 21))
+    emit(_mips_srlv(3, 3, 19))
+    emit(_mips_andi(3, 3, 1))
+    branch("bne", 3, 0, "next_car")
+    emit(0)
+
+    # $20 ($s4) = g_car_ptrs[car_idx] (2608($gp), covers Player + AI)
+    emit(_mips_addu(3, 28, 2))
+    emit(_mips_lw(20, 2608, 3))
+    branch("beq", 20, 0, "next_car")
+    emit(0)
+
+    # Skip finished cars (car->finish_time != 0)
+    emit(_mips_lw(3, 268, 20))
+    branch("bne", 3, 0, "next_car")
+    emit(0)
+
+    # $22 ($s6) = CarPhysics* (car->236); $24 = RigidBody* (phys->12)
+    emit(_mips_lw(22, 236, 20))
+    branch("beq", 22, 0, "next_car")
+    emit(0)
+    emit(_mips_lw(24, 12, 22))
+    branch("beq", 24, 0, "next_car")
+    emit(0)
+
+    # Load car pos ($f4=x, $f5=y, $f6=z) & squared thresholds ($f10=r2, $f11=dy2)
+    emit(_mips_lwc1(4, 64, 20))
+    emit(_mips_lwc1(5, 68, 20))
+    emit(_mips_lwc1(6, 72, 20))
+    emit(_mips_lwc1(10, 0x04, 21))
+    emit(_mips_lwc1(11, 0x08, 21))
+
+    emit(_mips_addiu(8, 0, 0))      # $8 = obs_idx = 0
+    emit(_mips_addiu(9, 21, 0x60))  # $9 = &obs[0]
+
+    labels["obs_loop"] = len(words)
+    branch("beq", 8, 16, "next_car")
+    emit(0)
+
+    # Match track_key
+    emit(_mips_lw(3, 12, 9))
+    branch("bne", 3, 17, "next_obs")
+    emit(0)
+
+    # Skip same obstacle during per-car recovery grace window
+    emit(_mips_lw(3, 0x200, 11))
+    branch("beq", 3, 0, "obs_check_dist")
+    emit(0)
+    emit(_mips_lw(3, 0x1E0, 11))
+    branch("beq", 3, 8, "next_obs")
+    emit(0)
+
+    labels["obs_check_dist"] = len(words)
+    # dx^2 + dz^2 <= hit_radius_sq
+    emit(_mips_lwc1(0, 0, 9))
+    emit(_mips_sub_s(0, 4, 0))
+    emit(_mips_mul_s(0, 0, 0))
+    emit(_mips_lwc1(1, 8, 9))
+    emit(_mips_sub_s(1, 6, 1))
+    emit(_mips_mul_s(1, 1, 1))
+    emit(_mips_add_s(0, 0, 1))
+    emit(_mips_c_le_s(0, 10))
+    emit(0)
+    branch("bc1f", 0, 0, "next_obs")
+    emit(0)
+
+    # dy^2 <= hit_dy_sq
+    emit(_mips_lwc1(2, 4, 9))
+    emit(_mips_sub_s(2, 5, 2))
+    emit(_mips_mul_s(2, 2, 2))
+    emit(_mips_c_le_s(2, 11))
+    emit(0)
+    branch("bc1f", 0, 0, "next_obs")
+    emit(0)
+
+    # --- HIT CONFIRMED ---
+    emit(_mips_lw(3, 0x3C, 21))
+    emit(_mips_sw(3, 0x40, 11))      # cooldown[car_idx] = cooldown_frames
+    emit(_mips_sw(8, 0x1E0, 11))      # last_obs[car_idx] = obs_idx
+    emit(_mips_lw(3, 0x220, 21))
+    emit(_mips_sw(3, 0x200, 11))      # same_obs_grace[car_idx] = same_obs_grace_frames
+    emit(_mips_lw(10, 0x24, 21))
+    emit(_mips_addiu(10, 10, 1))
+    emit(_mips_sw(10, 0x24, 21))   # total_hits++
+    emit(_mips_sw(19, 0x30, 21))   # last_hit_car_idx
+
+    # Increment p1_hits (+0x28) vs ai_hits (+0x2C)
+    emit(_mips_lbu(3, 198, 20))
+    emit(_mips_addiu(4, 0, 1))
+    branch("bne", 3, 4, "inc_ai_hit")
+    emit(0)
+    emit(_mips_lw(3, 0x28, 21))
+    emit(_mips_addiu(3, 3, 1))
+    branch("beq", 0, 0, "apply_bounce")
+    emit(_mips_sw(3, 0x28, 21))
+
+    labels["inc_ai_hit"] = len(words)
+    emit(_mips_lw(3, 0x2C, 21))
+    emit(_mips_addiu(3, 3, 1))
+    emit(_mips_sw(3, 0x2C, 21))
+
+    labels["apply_bounce"] = len(words)
+    # World velocity reversal + upward pop: rb+96, 100, 104
+    emit(_mips_lwc1(7, 0x0C, 21))  # bounce_scale (-0.60)
+    emit(_mips_lwc1(8, 0x10, 21))  # pop_vy (5.5)
+    emit(_mips_lwc1(0, 96, 24))
+    emit(_mips_swc1(0, 0x34, 21))  # last_hit_vx_before
+    emit(_mips_mul_s(0, 0, 7))
+    emit(_mips_swc1(0, 0x38, 21))  # last_hit_vx_after
+    emit(_mips_swc1(0, 96, 24))
+    emit(_mips_lwc1(1, 100, 24))
+    emit(_mips_add_s(1, 1, 8))
+    emit(_mips_swc1(1, 100, 24))
+    emit(_mips_lwc1(2, 104, 24))
+    emit(_mips_mul_s(2, 2, 7))
+    emit(_mips_swc1(2, 104, 24))
+
+    # Local velocity reversal: rb+112, 116, 120
+    emit(_mips_lwc1(0, 112, 24))
+    emit(_mips_mul_s(0, 0, 7))
+    emit(_mips_swc1(0, 112, 24))
+    emit(_mips_lwc1(2, 120, 24))
+    emit(_mips_mul_s(2, 2, 7))
+    emit(_mips_swc1(2, 120, 24))
+
+    # Spin-out angular velocity: wx -> rb+128, wy -> rb+132, wz -> rb+136
+    emit(_mips_lwc1(0, 0x18, 21))  # spin_wx
+    emit(_mips_lwc1(1, 0x14, 21))  # spin_wy
+    emit(_mips_lwc1(2, 0x1C, 21))  # spin_wz
+    emit(_mips_andi(3, 10, 1))
+    branch("beq", 3, 0, "spin_pos")
+    emit(0)
+    emit(_mips_neg_s(1, 1))
+    emit(_mips_neg_s(2, 2))
+    labels["spin_pos"] = len(words)
+    emit(_mips_swc1(0, 128, 24))
+    emit(_mips_swc1(1, 132, 24))
+    emit(_mips_swc1(2, 136, 24))
+
+    # Retail spin-out state flag: CarPhysics+2544 = -1.0f
+    emit(_mips_lui(3, 0xBF80))
+    emit(_mips_sw(3, 2544, 22))
+
+    # Play 3D impact sound (sfx=289, &car->pos, vol=1.0, pitch=1.0)
+    emit(_mips_addiu(4, 0, 289))
+    emit(_mips_addiu(5, 20, 64))
+    emit(_mips_lui(2, 0x3F80))
+    emit(_mips_mtc1(2, 12))
+    emit(_mips_mtc1(2, 13))
+    emit(_mips_jal(V_PLAY_3D_SOUND))
+    emit(0)
+    branch("beq", 0, 0, "next_car")
+    emit(0)
+
+    labels["next_obs"] = len(words)
+    emit(_mips_addiu(8, 8, 1))
+    branch("beq", 0, 0, "obs_loop")
+    emit(_mips_addiu(9, 9, 16))
+
+    labels["next_car"] = len(words)
+    emit(_mips_addiu(19, 19, 1))
+    branch("beq", 0, 0, "car_loop")
+    emit(0)
+
+    labels["epilogue"] = len(words)
+    emit(_mips_lq(31, 0x70, 29))
+    emit(_mips_lq(22, 0x60, 29))
+    emit(_mips_lq(21, 0x50, 29))
+    emit(_mips_lq(20, 0x40, 29))
+    emit(_mips_lq(19, 0x30, 29))
+    emit(_mips_lq(18, 0x20, 29))
+    emit(_mips_lq(17, 0x10, 29))
+    emit(_mips_lq(16, 0x00, 29))
+    emit(_mips_jr(31))
+    emit(_mips_addiu(29, 29, 128))
+
+    for idx, op_kind, target, rs, rt in fixups:
+        off = labels[target] - (idx + 1)
+        if op_kind == "beq":
+            words[idx] = _mips_beq(rs, rt, off)
+        elif op_kind == "bne":
+            words[idx] = _mips_bne(rs, rt, off)
+        elif op_kind == "bc1f":
+            words[idx] = _mips_bc1f(off)
+        else:
+            raise ValueError(f"Unknown branch op: {op_kind}")
+
+    if V_MOD_FRAME_TICK + len(words) * 4 > V_MOD_FRAME_CAVE_END:
+        raise ValueError(
+            f"Mod_Frame_Tick ({len(words) * 4} B) overflows 0x{V_MOD_FRAME_CAVE_END:08x}"
+        )
+    return words
 
 
 def _build_p1_autodrive() -> tuple[list[int], list[int], list[int]]:
@@ -411,8 +748,13 @@ def _float_hi_lo(val: float) -> tuple[int, int]:
     return (u32 >> 16) & 0xFFFF, u32 & 0xFFFF
 
 
-def apply_gameplay(src_elf: str, dst_elf: str, gameplay_yaml: str) -> dict:
-    """Apply Total Unlock, Nightmare AI, and Player 1 AI Autopilot to SLES_501.20."""
+def apply_gameplay(
+    src_elf: str,
+    dst_elf: str,
+    gameplay_yaml: str,
+    solid_obstacles: list[dict] | None = None,
+) -> dict:
+    """Apply Total Unlock, Nightmare AI, P1 AI, Showcase, Fast Boot & Solid Obstacles to SLES_501.20."""
     elf = bytearray(open(src_elf, "rb").read())
     car_stats.validate_elf(elf)
 
@@ -536,6 +878,63 @@ def apply_gameplay(src_elf: str, dst_elf: str, gameplay_yaml: str) -> dict:
         _expect_u32(elf, V_INTRO_FMV_BRANCH, 0x10400004, "Intro FMV skip branch")
         _write_u32(elf, V_INTRO_FMV_BRANCH, 0x10000004)  # unconditional b +4 over jal 0x00183f80
         applied.append("fast_boot.skip_intro_videos")
+
+    # 6. Solid Spiked-Log Collision + Frame Tick Runtime Table
+    so_cfg = cfg.get("solid_obstacles") or {}
+    obs_list = list(solid_obstacles or [])
+    if len(obs_list) > 24:
+        raise ValueError(f"solid_obstacles ({len(obs_list)}) exceeds 24-entry table cap")
+    if so_cfg.get("enabled", False):
+        _expect_u32(elf, V_UPDATE_ALL_CARS_CALL, 0x0C05EDA0, "UpdateAllCars hook")
+        _expect_u32(elf, V_V03_DATA_STUB, 0x27BDFF80, "v0.3 data cave guard stub")
+        _write_u32(elf, V_V03_DATA_STUB, 0x03E00008)      # jr $31
+        _write_u32(elf, V_V03_DATA_STUB + 4, 0x00000000)  # nop
+        base_off = car_stats.vaddr_to_file(V_V03_DATA_BASE)
+        if V_V03_DATA_BASE + 0x224 > V_V03_DATA_CAVE_END:
+            raise ValueError("v0.3 data table overflows dead cave")
+        elf[base_off : base_off + 0x224] = b"\x00" * 0x224
+        hit_r = float(so_cfg.get("hit_radius_m", 1.85))
+        hit_h = float(so_cfg.get("hit_height_m", 2.20))
+        struct.pack_into(
+            "<IfffffffIIIIIffI",
+            elf,
+            base_off,
+            len(obs_list),
+            hit_r * hit_r,
+            hit_h * hit_h,
+            float(so_cfg.get("bounce_scale", -0.50)),
+            float(so_cfg.get("pop_vy", 4.5)),
+            float(so_cfg.get("spin_wy", 3.4)),
+            float(so_cfg.get("spin_wx", 1.8)),
+            float(so_cfg.get("spin_wz", 2.0)),
+            0,  # phase_ghost_mask
+            0,  # total_hits
+            0,  # p1_hits
+            0,  # ai_hits
+            0,  # last_hit_car_idx
+            0.0,  # last_hit_vx_before
+            0.0,  # last_hit_vx_after
+            int(so_cfg.get("cooldown_frames", 60)),
+        )
+        struct.pack_into("<8I", elf, base_off + 0x1E0, *([0xFFFFFFFF] * 8))
+        struct.pack_into("<I", elf, base_off + 0x220, int(so_cfg.get("same_obs_grace_frames", 480)))
+        for idx_o, ob in enumerate(obs_list):
+            tkey = ((int(ob.get("track_group", 0)) & 0xFF) << 8) | (int(ob.get("track_index", 1)) & 0xFF)
+            struct.pack_into(
+                "<fffI",
+                elf,
+                base_off + 0x60 + idx_o * 16,
+                float(ob["x"]),
+                float(ob["y"]),
+                float(ob["z"]),
+                tkey,
+            )
+
+        tick_words = _build_mod_frame_tick()
+        for idx_w, word in enumerate(tick_words):
+            _write_u32(elf, V_MOD_FRAME_TICK + idx_w * 4, word)
+        _write_u32(elf, V_UPDATE_ALL_CARS_CALL, _mips_jal(V_MOD_FRAME_TICK))
+        applied.append(f"solid_obstacles({len(obs_list)})")
 
     out_bytes = bytes(elf)
     car_stats.validate_elf(out_bytes)

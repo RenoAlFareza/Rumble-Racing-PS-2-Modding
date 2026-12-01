@@ -21,6 +21,18 @@ fast_boot:
   enabled: true
   skip_intro_videos: true   # Skips ~70s EA Games + Splash + Intro FMV via native branch at 0x001654d0
 
+solid_obstacles:
+  enabled: true
+  hit_radius_m: 1.85
+  hit_height_m: 2.20
+  bounce_scale: -0.50
+  pop_vy: 4.5
+  spin_wy: 3.4
+  spin_wx: 1.8
+  spin_wz: 2.0
+  cooldown_frames: 60
+  same_obs_grace_frames: 480
+
 player_ai_autopilot:
   enabled: true             # Hands Player 1 car driving/stunts/boosts to built-in AI for controller-free testing
 

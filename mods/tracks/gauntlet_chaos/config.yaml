@@ -15,8 +15,10 @@ chaos_zones:
   max_segment_len_m: 35.0   # Skip shortcut jump gaps so nothing spawns mid-air
   slalom_gates:
     actor_type: 96
-    lateral_offsets: [-3.0, 3.0]
+    model_filter: "ROLLERSPIKES.O3D"
+    lateral_offsets: [-2.8, 2.8]
     y_offset: 0.10
+    solid_collision: true
   corridor_props:
     actor_type: 2
     lateral_offsets: [-4.8, 4.8]

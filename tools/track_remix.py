@@ -229,6 +229,16 @@ def apply_remix(src_trk: str, dst_trk: str, config_yaml: str) -> dict:
 
     replacements: dict[tuple[str, int], bytes] = {}
 
+    # Parse RLst #1 so model filters (e.g. ROLLERSPIKES.O3D vs FINISHFLAG/GSTARTPOLE) stay exact
+    rlst_raw = fourcc.extract_resource(buf, "RLst", 1)
+    rlst_cnt = struct.unpack_from("<I", rlst_raw, 0)[0]
+    model_names: dict[tuple[str, int], str] = {}
+    for idx_r in range(rlst_cnt):
+        tag_r = rlst_raw[4 + idx_r * 32 : 8 + idx_r * 32][::-1].decode("latin-1", "replace")
+        rid_r = struct.unpack_from("<I", rlst_raw, 8 + idx_r * 32)[0]
+        nm_r = rlst_raw[12 + idx_r * 32 : 36 + idx_r * 32].split(b"\x00", 1)[0].decode("latin-1", "replace")
+        model_names[(tag_r, rid_r)] = nm_r
+
     # 1. Visual Theme (Cyber Storm)
     theme_cfg = cfg.get("visual_theme") or {}
     if theme_cfg.get("mode") == "cyber_storm":
@@ -251,33 +261,48 @@ def apply_remix(src_trk: str, dst_trk: str, config_yaml: str) -> dict:
     if len(straight_frames) < 40:
         straight_frames = frames
 
-    cact_by_type: dict[int, list[tuple[int, bytes]]] = {}
+    cact_by_type: dict[int, list[tuple[int, bytes, str]]] = {}
     for sh in shdrs:
         if sh.meta["asset"] == "Cact":
             aid = sh.meta["assetIndex"]
             raw = fourcc.extract_resource(buf, "Cact", aid)
             info = cact.parse(raw)
-            cact_by_type.setdefault(info["field12"], []).append((aid, raw))
+            s0 = info["total"]
+            mname = ""
+            if len(raw) >= s0 + 20:
+                ref_tag = raw[s0 + 12 : s0 + 16][::-1].decode("latin-1", "replace")
+                ref_idx = struct.unpack_from("<I", raw, s0 + 16)[0]
+                mname = model_names.get((ref_tag, ref_idx), "")
+            cact_by_type.setdefault(info["field12"], []).append((aid, raw, mname))
 
     placements_summary = {"slalom_gates": [], "corridor_props": [], "powerup_surges": []}
+    solid_obstacles: list[dict] = []
     ground_hits = 0
     total_placed = 0
+    trk_group = int(cfg.get("track_group", 0))
+    trk_index = int(cfg.get("track_index", 1))
 
-    # A) 12 Slalom Gates (type 96) along straight/fast zones
+    # A) Solid Spiked-Log Gates (type 96 filtered to ROLLERSPIKES.O3D; keep GSTARTPOLE & FINISHFLAG intact)
     gate_cfg = chaos_cfg.get("slalom_gates") or {}
     gates = cact_by_type.get(int(gate_cfg.get("actor_type", 96)), [])
-    g_offs = gate_cfg.get("lateral_offsets", [-3.0, 3.0])
+    model_filter = str(gate_cfg.get("model_filter", "")).strip().upper()
+    if model_filter:
+        gates = [(aid, raw, mname) for aid, raw, mname in gates if mname.upper().endswith(model_filter)]
+    g_offs = gate_cfg.get("lateral_offsets", [-2.0, 2.0])
     g_yoff = float(gate_cfg.get("y_offset", 0.10))
+    g_solid = bool(gate_cfg.get("solid_collision", True))
     if gates:
-        idxs = np.linspace(0, len(straight_frames) - 1, len(gates), dtype=int)
-        for k, ((aid, raw), fi) in enumerate(zip(gates, idxs)):
-            fr = straight_frames[int(fi)]
+        idxs = np.linspace(0, len(frames) - 4, len(gates), dtype=int)
+        for k, ((aid, raw, _mname), fi) in enumerate(zip(gates, idxs)):
+            fr = frames[int(fi)]
             lat = float(g_offs[k % len(g_offs)])
             x, y, z, hit = _raycast_point(ground, fr, lat, g_yoff)
             ground_hits += int(hit)
             total_placed += 1
             replacements[("Cact", aid)] = _patch_cact_xyz(raw, x, y, z)
             placements_summary["slalom_gates"].append((round(x, 2), round(y, 2), round(z, 2)))
+            if g_solid:
+                solid_obstacles.append({"track_group": trk_group, "track_index": trk_index, "x": float(x), "y": float(y), "z": float(z)})
 
     # B) 30 Corridor Props (type 2) in paired chicanes (+/-4.8m)
     prop_cfg = chaos_cfg.get("corridor_props") or {}
@@ -287,7 +312,7 @@ def apply_remix(src_trk: str, dst_trk: str, config_yaml: str) -> dict:
     if props:
         pairs = max(1, len(props) // len(p_offs))
         idxs = np.linspace(2, len(frames) - 3, pairs, dtype=int)
-        for k, (aid, raw) in enumerate(props):
+        for k, (aid, raw, _mname) in enumerate(props):
             fr = frames[int(idxs[(k // len(p_offs)) % len(idxs)])]
             lat = float(p_offs[k % len(p_offs)])
             x, y, z, hit = _raycast_point(ground, fr, lat, p_yoff)
@@ -304,7 +329,7 @@ def apply_remix(src_trk: str, dst_trk: str, config_yaml: str) -> dict:
     if powerups:
         clusters = max(1, (len(powerups) + len(pu_offs) - 1) // len(pu_offs))
         idxs = np.linspace(4, len(frames) - 5, clusters, dtype=int)
-        for k, (aid, raw) in enumerate(powerups):
+        for k, (aid, raw, _mname) in enumerate(powerups):
             fr = frames[int(idxs[(k // len(pu_offs)) % len(idxs)])]
             lat = float(pu_offs[k % len(pu_offs)])
             x, y, z, hit = _raycast_point(ground, fr, lat, pu_yoff)
@@ -327,6 +352,7 @@ def apply_remix(src_trk: str, dst_trk: str, config_yaml: str) -> dict:
         "ground_hits": ground_hits,
         "counts": {k: len(v) for k, v in placements_summary.items()},
         "placements": placements_summary,
+        "solid_obstacles": solid_obstacles,
     }
 
 

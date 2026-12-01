@@ -42,6 +42,8 @@ VADDR_CAR_UNLOCK = 0x001A616C
 VADDR_TRK_UNLOCK = 0x001A6170
 VADDR_SR_NOMERCY = 0x001896F8
 VADDR_P1_AUTODRIVE_HOOK = 0x00175608
+VADDR_MOD_FRAME_HOOK = 0x001662BC
+VADDR_V03_DATA = 0x00110AF0
 VADDR_LANG_SELECT = 0x00168520
 VADDR_LANG_WAIT = 0x001686D4
 VADDR_INTRO_FMV_BRANCH = 0x001654D0
@@ -141,6 +143,8 @@ def verify_live_ee_ram(pid: int) -> dict:
         w_trk_ul = struct.unpack("<I", live.read_host(ee_base + VADDR_TRK_UNLOCK + 0x24, 4))[0]
         w_sr_nm = struct.unpack("<I", live.read_host(ee_base + VADDR_SR_NOMERCY, 4))[0]
         w_p1_hook = struct.unpack("<I", live.read_host(ee_base + VADDR_P1_AUTODRIVE_HOOK, 4))[0]
+        w_frame_hook = struct.unpack("<I", live.read_host(ee_base + VADDR_MOD_FRAME_HOOK, 4))[0]
+        v03_obs_count = struct.unpack("<I", live.read_host(ee_base + VADDR_V03_DATA, 4))[0]
         w_lang_sel = struct.unpack("<I", live.read_host(ee_base + VADDR_LANG_SELECT, 4))[0]
         w_lang = struct.unpack("<I", live.read_host(ee_base + VADDR_LANG_WAIT, 4))[0]
         w_intro = struct.unpack("<I", live.read_host(ee_base + VADDR_INTRO_FMV_BRANCH, 4))[0]
@@ -151,6 +155,8 @@ def verify_live_ee_ram(pid: int) -> dict:
         assert w_trk_ul == 0x24020001, f"track unlock word=0x{w_trk_ul:08x}"
         assert w_sr_nm == 0x3C023F97, f"SR NoMercy lui=0x{w_sr_nm:08x}"
         assert w_p1_hook == 0x0C059F80, f"P1 autodrive hook=0x{w_p1_hook:08x}"
+        assert w_frame_hook == 0x0C04413C, f"Mod_Frame_Tick hook=0x{w_frame_hook:08x}"
+        assert v03_obs_count == 8, f"Expected 8 solid ROLLERSPIKES obstacles, got {v03_obs_count}"
         assert abs(champ_nm[0] - 1.06) < 1e-3 and abs(champ_nm[-1] - 1.22) < 1e-3
 
         showcase_live = (
@@ -175,6 +181,7 @@ def verify_live_ee_ram(pid: int) -> dict:
             "p1_autopilot_live": True,
             "showcase_live": showcase_live,
             "fast_boot_live": (w_intro == 0x10000004),
+            "solid_obstacles_live": v03_obs_count,
             "lang_select_word": hex(w_lang_sel),
             "lang_word": hex(w_lang),
             "state100_word": hex(w_s100),
@@ -205,6 +212,11 @@ def _read_race_telemetry(live: live_mem.Live, ee_base: int) -> dict:
         p1_lap = struct.unpack_from("<h", car_slice, 2)[0] + 1
         p1_finish_t = struct.unpack_from("<I", car_slice, 28)[0]
 
+    obs_raw = live.read_host(ee_base + VADDR_V03_DATA + 0x24, 24)
+    obs_hits, obs_p1_hits, obs_ai_hits, obs_last_car, obs_vx_before, obs_vx_after = struct.unpack(
+        "<IIIIff", obs_raw
+    )
+
     return {
         "game_state": game_state,
         "fe_state": fe_state,
@@ -218,6 +230,12 @@ def _read_race_telemetry(live: live_mem.Live, ee_base: int) -> dict:
         "p1_lap": p1_lap,
         "p1_rank": p1_rank,
         "p1_finish_t": p1_finish_t,
+        "obs_hits": obs_hits,
+        "obs_p1_hits": obs_p1_hits,
+        "obs_ai_hits": obs_ai_hits,
+        "obs_last_car": obs_last_car,
+        "obs_vx_before": round(obs_vx_before, 2),
+        "obs_vx_after": round(obs_vx_after, 2),
     }
 
 
@@ -462,6 +480,8 @@ def run_test(
             last_log_t = -10.0
             captured_milestones: set[str] = set()
             results_captured = False
+            impact_p1_captured = False
+            last_tel: dict | None = None
 
             try:
                 while time.time() - t_boot < timeout_s:
@@ -469,6 +489,7 @@ def run_test(
                     now = time.time()
                     elapsed = now - t_boot
                     tel = _read_race_telemetry(live, ee_base)
+                    last_tel = tel
                     gs = tel["game_state"]
                     fs = tel["fe_state"]
 
@@ -509,7 +530,7 @@ def run_test(
                         print(
                             f"  t={elapsed:5.1f}s gs={gs} fe={fs} sc={tel['showcase']} "
                             f"track={tel['track']} lap={tel['p1_lap']} rank={tel['p1_rank']} "
-                            f"fin={tel['p1_finish_t']} demo={tel['is_demo']}"
+                            f"fin={tel['p1_finish_t']} hits={tel['obs_hits']}({tel['obs_p1_hits']}/{tel['obs_ai_hits']})"
                         )
 
                     if race_start_t is not None:
@@ -532,6 +553,30 @@ def run_test(
                             )
                             race_shots["02_lap1_action"] = shot
                             print(f"  [SHOT] 02_lap1_action @ race_t={race_t:.1f}s -> {shot}")
+
+                        if (
+                            gs == 4
+                            and fin == 0
+                            and (
+                                (tel["obs_p1_hits"] > 0 and not impact_p1_captured)
+                                or (
+                                    "02b_obstacle_impact" not in captured_milestones
+                                    and tel["obs_hits"] > 0
+                                    and race_t >= 10.0
+                                )
+                            )
+                        ):
+                            captured_milestones.add("02b_obstacle_impact")
+                            if tel["obs_p1_hits"] > 0:
+                                impact_p1_captured = True
+                            shot = capture_f8_snap(
+                                proc.pid, os.path.join(OUT_RACE_SHOTS, "02b_obstacle_impact.png")
+                            )
+                            race_shots["02b_obstacle_impact"] = shot
+                            print(
+                                f"  [SHOT] 02b_obstacle_impact hits={tel['obs_hits']} "
+                                f"p1={tel['obs_p1_hits']} vx={tel['obs_vx_before']}->{tel['obs_vx_after']} -> {shot}"
+                            )
 
                         if "03_lap2_action" not in captured_milestones and gs == 4 and fin == 0 and (
                             lap == 2 or race_t >= 70.0
@@ -591,6 +636,9 @@ def run_test(
                 raise RuntimeError("Timed out waiting for game_state == 4 (race start)")
             if "05_race_finish" not in captured_milestones:
                 raise RuntimeError("Race did not reach finish state (game_state=13 or fe_state=1500)")
+            assert last_tel and last_tel["obs_hits"] > 0, (
+                f"Expected obs_hits > 0 during 3-lap race, got {last_tel}"
+            )
 
             frame_info = race_shots.get("01_grid_start") or next(iter(race_shots.values()), None)
         else:
@@ -617,7 +665,11 @@ def run_test(
         print(f"Fatal errors  : {len(log_info['fatals'])}")
         print(f"EE RAM Base   : {ram_info['ee_base']} | Showcase={ram_info['showcase_live']} | FastBoot={ram_info['fast_boot_live']}")
         if full_race:
-            print(f"Boot -> Race  : {race_start_elapsed_s}s (fast_boot={ram_info['fast_boot_live']})")
+            print(
+                f"Boot -> Race  : {race_start_elapsed_s}s | SolidObs={ram_info['solid_obstacles_live']} "
+                f"hits={last_tel['obs_hits']} (p1={last_tel['obs_p1_hits']}, ai={last_tel['obs_ai_hits']}) "
+                f"last_car={last_tel['obs_last_car']} vx={last_tel['obs_vx_before']}->{last_tel['obs_vx_after']}"
+            )
         print(f"  arch[3] (The Banger) : accel={ram_info['arch3_accel']} air={ram_info['arch3_air']} ui={ram_info['arch3_ui']}")
         print(f"  arch[6] (Road Trip)  : drag={ram_info['arch6_drag']} mass={ram_info['arch6_mass']} ui={ram_info['arch6_ui']}")
         print(f"  arch[11] (Vortex)    : air_pitch={ram_info['arch11_air_pitch']} ui={ram_info['arch11_ui']}")
