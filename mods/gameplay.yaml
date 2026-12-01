@@ -35,7 +35,7 @@ solid_obstacles:
 
 custom_powerups:
   enabled: true
-  enabled_mask: 0x01        # Bitmask of active custom IDs: 0x01=Slipstream Grapple (Tickets #5-#8 add 0x02..0x10)
+  enabled_mask: 0x03        # Bitmask: 0x01=Slipstream Grapple, 0x02=Gravity Slam (Tickets #6-#8 add 0x04..0x10)
   chance_trailing_pct: 45   # Position-weighted roll when trailing (rank > 0); 55% stays all 11 retail power-ups
   chance_leader_pct: 20     # Lower catch-up rate in 1st place; 80% stays all 11 retail power-ups
   slipstream_grapple:
@@ -45,6 +45,12 @@ custom_powerups:
     disengage_dist_m: 7.5   # Cleanly releases once pulled alongside
     max_pull_dist_m: 120.0  # Max effective tether distance (m)
     first_place_boost: 3.5  # Mild forward mini-boost when triggered in 1st place
+  gravity_slam:
+    max_frames: 90          # 1.5s max mid-air slam window
+    down_vy: -14.0          # Rapid downward velocity during slam (m/s)
+    touchdown_boost: 5.5    # Balanced forward burst upon landing (m/s)
+    ground_boost: 2.8       # Mild traction pulse when activated on flat ground (m/s)
+    level_damp: 0.35        # Pitch/roll angular velocity damping while slamming
 
 player_ai_autopilot:
   enabled: true             # Hands Player 1 car driving/stunts/boosts to built-in AI for controller-free testing
