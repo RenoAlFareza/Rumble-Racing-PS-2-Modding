@@ -44,6 +44,10 @@ VADDR_SR_NOMERCY = 0x001896F8
 VADDR_P1_AUTODRIVE_HOOK = 0x00175608
 VADDR_MOD_FRAME_HOOK = 0x001662BC
 VADDR_V03_DATA = 0x00110AF0
+VADDR_P1_PU_HOOK = 0x0017B884
+VADDR_FIRE_PU_HOOK = 0x001802DC
+VADDR_PU_DATA = 0x0010D580
+VADDR_PU_TELEM = 0x0010D5C0
 VADDR_LANG_SELECT = 0x00168520
 VADDR_LANG_WAIT = 0x001686D4
 VADDR_INTRO_FMV_BRANCH = 0x001654D0
@@ -145,6 +149,9 @@ def verify_live_ee_ram(pid: int) -> dict:
         w_p1_hook = struct.unpack("<I", live.read_host(ee_base + VADDR_P1_AUTODRIVE_HOOK, 4))[0]
         w_frame_hook = struct.unpack("<I", live.read_host(ee_base + VADDR_MOD_FRAME_HOOK, 4))[0]
         v03_obs_count = struct.unpack("<I", live.read_host(ee_base + VADDR_V03_DATA, 4))[0]
+        w_p1_pu_hook = struct.unpack("<I", live.read_host(ee_base + VADDR_P1_PU_HOOK, 4))[0]
+        w_fire_pu_hook = struct.unpack("<I", live.read_host(ee_base + VADDR_FIRE_PU_HOOK, 4))[0]
+        v03_pu_mask = struct.unpack("<I", live.read_host(ee_base + VADDR_PU_DATA, 4))[0]
         w_lang_sel = struct.unpack("<I", live.read_host(ee_base + VADDR_LANG_SELECT, 4))[0]
         w_lang = struct.unpack("<I", live.read_host(ee_base + VADDR_LANG_WAIT, 4))[0]
         w_intro = struct.unpack("<I", live.read_host(ee_base + VADDR_INTRO_FMV_BRANCH, 4))[0]
@@ -157,6 +164,9 @@ def verify_live_ee_ram(pid: int) -> dict:
         assert w_p1_hook == 0x0C059F80, f"P1 autodrive hook=0x{w_p1_hook:08x}"
         assert w_frame_hook == 0x0C04413C, f"Mod_Frame_Tick hook=0x{w_frame_hook:08x}"
         assert v03_obs_count == 8, f"Expected 8 solid ROLLERSPIKES obstacles, got {v03_obs_count}"
+        assert w_p1_pu_hook == 0x0C0435D8, f"P1 PU autofire hook=0x{w_p1_pu_hook:08x}"
+        assert w_fire_pu_hook == 0x0C0435E4, f"FirePowerUp hook=0x{w_fire_pu_hook:08x}"
+        assert v03_pu_mask >= 1, f"Expected custom_powerups mask >= 1, got 0x{v03_pu_mask:02x}"
         assert abs(champ_nm[0] - 1.06) < 1e-3 and abs(champ_nm[-1] - 1.22) < 1e-3
 
         showcase_live = (
@@ -182,6 +192,7 @@ def verify_live_ee_ram(pid: int) -> dict:
             "showcase_live": showcase_live,
             "fast_boot_live": (w_intro == 0x10000004),
             "solid_obstacles_live": v03_obs_count,
+            "custom_pu_mask_live": hex(v03_pu_mask),
             "lang_select_word": hex(w_lang_sel),
             "lang_word": hex(w_lang),
             "state100_word": hex(w_s100),
@@ -216,6 +227,17 @@ def _read_race_telemetry(live: live_mem.Live, ee_base: int) -> dict:
     obs_hits, obs_p1_hits, obs_ai_hits, obs_last_car, obs_vx_before, obs_vx_after = struct.unpack(
         "<IIIIff", obs_raw
     )
+    pu_raw = live.read_host(ee_base + VADDR_PU_TELEM, 32)
+    (
+        pu_retail,
+        pu_custom,
+        pu_p1,
+        pu_ai,
+        pu_grapple_fires,
+        pu_grapple_ticks,
+        pu_grapple_disengages,
+        pu_grapple_first,
+    ) = struct.unpack("<8I", pu_raw)
 
     return {
         "game_state": game_state,
@@ -236,6 +258,14 @@ def _read_race_telemetry(live: live_mem.Live, ee_base: int) -> dict:
         "obs_last_car": obs_last_car,
         "obs_vx_before": round(obs_vx_before, 2),
         "obs_vx_after": round(obs_vx_after, 2),
+        "pu_retail": pu_retail,
+        "pu_custom": pu_custom,
+        "pu_p1": pu_p1,
+        "pu_ai": pu_ai,
+        "pu_grapple_fires": pu_grapple_fires,
+        "pu_grapple_ticks": pu_grapple_ticks,
+        "pu_grapple_disengages": pu_grapple_disengages,
+        "pu_grapple_first": pu_grapple_first,
     }
 
 
@@ -530,7 +560,8 @@ def run_test(
                         print(
                             f"  t={elapsed:5.1f}s gs={gs} fe={fs} sc={tel['showcase']} "
                             f"track={tel['track']} lap={tel['p1_lap']} rank={tel['p1_rank']} "
-                            f"fin={tel['p1_finish_t']} hits={tel['obs_hits']}({tel['obs_p1_hits']}/{tel['obs_ai_hits']})"
+                            f"fin={tel['p1_finish_t']} hits={tel['obs_hits']}({tel['obs_p1_hits']}/{tel['obs_ai_hits']}) "
+                            f"pu=ret:{tel['pu_retail']}/cus:{tel['pu_custom']}(p1={tel['pu_p1']},ai={tel['pu_ai']},ticks={tel['pu_grapple_ticks']})"
                         )
 
                     if race_start_t is not None:
@@ -576,6 +607,22 @@ def run_test(
                             print(
                                 f"  [SHOT] 02b_obstacle_impact hits={tel['obs_hits']} "
                                 f"p1={tel['obs_p1_hits']} vx={tel['obs_vx_before']}->{tel['obs_vx_after']} -> {shot}"
+                            )
+
+                        if (
+                            "02c_powerup_action" not in captured_milestones
+                            and gs == 4
+                            and fin == 0
+                            and (tel["pu_p1"] > 0 or tel["pu_grapple_ticks"] > 0)
+                        ):
+                            captured_milestones.add("02c_powerup_action")
+                            shot = capture_f8_snap(
+                                proc.pid, os.path.join(OUT_RACE_SHOTS, "02c_powerup_action.png")
+                            )
+                            race_shots["02c_powerup_action"] = shot
+                            print(
+                                f"  [SHOT] 02c_powerup_action pu=ret:{tel['pu_retail']}/cus:{tel['pu_custom']} "
+                                f"(p1={tel['pu_p1']}, ai={tel['pu_ai']}, ticks={tel['pu_grapple_ticks']}) -> {shot}"
                             )
 
                         if "03_lap2_action" not in captured_milestones and gs == 4 and fin == 0 and (
@@ -639,6 +686,15 @@ def run_test(
             assert last_tel and last_tel["obs_hits"] > 0, (
                 f"Expected obs_hits > 0 during 3-lap race, got {last_tel}"
             )
+            assert last_tel["pu_retail"] > 0, (
+                f"Expected retail power-ups > 0 during 3-lap race, got {last_tel}"
+            )
+            assert last_tel["pu_p1"] > 0 and last_tel["pu_ai"] > 0, (
+                f"Expected both P1 and AI custom power-up activations > 0, got {last_tel}"
+            )
+            assert last_tel["pu_grapple_ticks"] > 0, (
+                f"Expected Slipstream Grapple active pull ticks > 0, got {last_tel}"
+            )
 
             frame_info = race_shots.get("01_grid_start") or next(iter(race_shots.values()), None)
         else:
@@ -669,6 +725,12 @@ def run_test(
                 f"Boot -> Race  : {race_start_elapsed_s}s | SolidObs={ram_info['solid_obstacles_live']} "
                 f"hits={last_tel['obs_hits']} (p1={last_tel['obs_p1_hits']}, ai={last_tel['obs_ai_hits']}) "
                 f"last_car={last_tel['obs_last_car']} vx={last_tel['obs_vx_before']}->{last_tel['obs_vx_after']}"
+            )
+            print(
+                f"PowerUps      : mask={ram_info['custom_pu_mask_live']} retail={last_tel['pu_retail']} "
+                f"custom={last_tel['pu_custom']} (p1={last_tel['pu_p1']}, ai={last_tel['pu_ai']}) "
+                f"grapple=(fires={last_tel['pu_grapple_fires']}, ticks={last_tel['pu_grapple_ticks']}, "
+                f"disengages={last_tel['pu_grapple_disengages']}, first={last_tel['pu_grapple_first']})"
             )
         print(f"  arch[3] (The Banger) : accel={ram_info['arch3_accel']} air={ram_info['arch3_air']} ui={ram_info['arch3_ui']}")
         print(f"  arch[6] (Road Trip)  : drag={ram_info['arch6_drag']} mass={ram_info['arch6_mass']} ui={ram_info['arch6_ui']}")

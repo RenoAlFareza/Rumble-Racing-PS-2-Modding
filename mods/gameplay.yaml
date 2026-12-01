@@ -33,6 +33,19 @@ solid_obstacles:
   cooldown_frames: 60
   same_obs_grace_frames: 480
 
+custom_powerups:
+  enabled: true
+  enabled_mask: 0x01        # Bitmask of active custom IDs: 0x01=Slipstream Grapple (Tickets #5-#8 add 0x02..0x10)
+  chance_trailing_pct: 45   # Position-weighted roll when trailing (rank > 0); 55% stays all 11 retail power-ups
+  chance_leader_pct: 20     # Lower catch-up rate in 1st place; 80% stays all 11 retail power-ups
+  slipstream_grapple:
+    duration_frames: 240    # 4.0s max tether duration
+    pull_accel: 0.42        # Smooth magnetic velocity pull per frame (m/s per tick)
+    max_pull_speed: 58.0    # Speed cap while pulling (m/s)
+    disengage_dist_m: 7.5   # Cleanly releases once pulled alongside
+    max_pull_dist_m: 120.0  # Max effective tether distance (m)
+    first_place_boost: 3.5  # Mild forward mini-boost when triggered in 1st place
+
 player_ai_autopilot:
   enabled: true             # Hands Player 1 car driving/stunts/boosts to built-in AI for controller-free testing
 

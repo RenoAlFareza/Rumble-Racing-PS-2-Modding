@@ -44,6 +44,24 @@ V_V03_DATA_STUB = 0x00110AE0
 V_V03_DATA_BASE = 0x00110AF0
 V_V03_DATA_CAVE_END = 0x00110D70
 
+V_P1_POWERUP_TICK_CALL = 0x0017B884
+V_CAR_POWERUP_TICK_FN = 0x0017FFC0
+V_FIRE_POWERUP_CALL = 0x001802DC
+V_FIRE_POWERUP_FN = 0x0017FD30
+V_RAND_FN = 0x00127EE0
+V_ATTACH_CAR_FX_FN = 0x00146440
+
+V_V03_PU_DATA_STUB = 0x0010D578
+V_V03_PU_DATA_BASE = 0x0010D580
+V_V03_PU_DATA_END = 0x0010D760
+V_PU_ACTIVATE = 0x0010D3D0
+V_PU_ACTIVATE_END = 0x0010D578
+V_P1_PU_AUTOFIRE = 0x0010D760
+V_PU_FIRE_HOOK = 0x0010D790
+V_PU_CAVE_END = 0x0010D9A0
+V_PU_FRAME_TICK = 0x0011FB10
+V_PU_FRAME_END = 0x0011FD08
+
 V_LANG_SELECT_WAIT = 0x00168520
 V_LANG_SEL_WAIT = 0x001686D4
 V_INTRO_FMV_BRANCH = 0x001654D0
@@ -75,6 +93,10 @@ def _mips_ori(rt: int, rs: int, imm16: int) -> int:
 
 def _mips_addu(rd: int, rs: int, rt: int) -> int:
     return (rs << 21) | (rt << 16) | (rd << 11) | 0x21
+
+
+def _mips_lb(rt: int, offset: int, rs: int) -> int:
+    return (0x20 << 26) | (rs << 21) | (rt << 16) | (offset & 0xFFFF)
 
 
 def _mips_lbu(rt: int, offset: int, rs: int) -> int:
@@ -149,6 +171,10 @@ def _mips_or(rd: int, rs: int, rt: int) -> int:
     return (rs << 21) | (rt << 16) | (rd << 11) | 0x25
 
 
+def _mips_slt(rd: int, rs: int, rt: int) -> int:
+    return (rs << 21) | (rt << 16) | (rd << 11) | 0x2A
+
+
 def _mips_slti(rt: int, rs: int, imm16: int) -> int:
     return (0x0A << 26) | (rs << 21) | (rt << 16) | (imm16 & 0xFFFF)
 
@@ -169,6 +195,11 @@ def _mips_neg_s(fd: int, fs: int) -> int:
     return (0x11 << 26) | (0x10 << 21) | (fs << 11) | (fd << 6) | 0x07
 
 
+def _mips_rsqrt_s(fd: int, fs: int, ft: int) -> int:
+    # R5900 EE FPU computes fs / sqrt(ft) in one instruction
+    return (0x11 << 26) | (0x10 << 21) | (ft << 16) | (fs << 11) | (fd << 6) | 0x16
+
+
 def _mips_c_le_s(fs: int, ft: int) -> int:
     return (0x11 << 26) | (0x10 << 21) | (ft << 16) | (fs << 11) | 0x36
 
@@ -177,11 +208,15 @@ def _mips_bc1f(offset: int) -> int:
     return (0x11 << 26) | (0x08 << 21) | (0x00 << 16) | (offset & 0xFFFF)
 
 
+def _mips_bc1t(offset: int) -> int:
+    return (0x11 << 26) | (0x08 << 21) | (0x01 << 16) | (offset & 0xFFFF)
+
+
 def _mips_mtc1(rt: int, fs: int) -> int:
     return (0x11 << 26) | (0x04 << 21) | (rt << 16) | (fs << 11)
 
 
-def _build_mod_frame_tick() -> list[int]:
+def _build_mod_frame_tick(run_pu_tick: bool = False) -> list[int]:
     """Build per-frame car-vs-spiked-log collision and bounce/spin-out resolver."""
     words: list[int] = []
     labels: dict[str, int] = {}
@@ -432,6 +467,9 @@ def _build_mod_frame_tick() -> list[int]:
     emit(0)
 
     labels["epilogue"] = len(words)
+    if run_pu_tick:
+        emit(_mips_jal(V_PU_FRAME_TICK))
+        emit(0)
     emit(_mips_lq(31, 0x70, 29))
     emit(_mips_lq(22, 0x60, 29))
     emit(_mips_lq(21, 0x50, 29))
@@ -457,6 +495,479 @@ def _build_mod_frame_tick() -> list[int]:
     if V_MOD_FRAME_TICK + len(words) * 4 > V_MOD_FRAME_CAVE_END:
         raise ValueError(
             f"Mod_Frame_Tick ({len(words) * 4} B) overflows 0x{V_MOD_FRAME_CAVE_END:08x}"
+        )
+    return words
+
+
+def _build_p1_pu_autofire() -> list[int]:
+    """Auto-trigger Player 1 picked-up power-up slots during P1 AI autopilot."""
+    words: list[int] = [
+        _mips_lb(8, 308, 4),          # $8 = car->slot0
+        _mips_slti(9, 8, 0),          # $9 = 1 if empty (<0)
+        _mips_bne(9, 0, 2),           # skip ori if empty
+        0,
+        _mips_ori(6, 6, 1),           # $a2 |= 1
+        _mips_lb(8, 309, 4),          # $8 = car->slot1
+        _mips_slti(9, 8, 0),
+        _mips_bne(9, 0, 2),
+        0,
+        _mips_ori(6, 6, 2),           # $a2 |= 2
+        _mips_j(V_CAR_POWERUP_TICK_FN),
+        0,
+    ]
+    if V_P1_PU_AUTOFIRE + len(words) * 4 > V_PU_FIRE_HOOK:
+        raise ValueError("P1 power-up autofire overlaps V_PU_FIRE_HOOK")
+    return words
+
+
+def _build_pu_activate() -> list[int]:
+    """Activate a rolled custom power-up: V_PU_ACTIVATE(Car* $a0, car_idx $a1, custom_id $a2, data_base $a3)."""
+    words: list[int] = []
+    labels: dict[str, int] = {}
+    fixups: list[tuple[int, str, str, int, int]] = []
+
+    def emit(w: int) -> int:
+        idx = len(words)
+        words.append(w)
+        return idx
+
+    def branch(op_kind: str, rs: int, rt: int, target: str) -> None:
+        idx = emit(0)
+        fixups.append((idx, op_kind, target, rs, rt))
+
+    # Leaf function: uses only $t0..$t7 and $v0/$v1
+    emit(_mips_sll(12, 5, 5))
+    emit(_mips_addu(12, 7, 12))
+    emit(_mips_addiu(12, 12, 0x80))  # $12 = CarPuState*
+
+    emit(_mips_addiu(2, 0, 1))
+    branch("bne", 6, 2, "done")
+    emit(0)
+
+    # ID 1: Slipstream Grapple
+    emit(_mips_lw(2, 0x50, 7))
+    emit(_mips_addiu(2, 2, 1))
+    emit(_mips_sw(2, 0x50, 7))
+
+    emit(_mips_lb(9, 240, 4))       # rank = car->rank
+    branch("bne", 9, 0, "grapple_trailing")
+    emit(0)
+
+    # 1st place: mild forward mini-boost + clear persistent tether
+    emit(_mips_sw(0, 0x00, 12))
+    emit(_mips_sw(0, 0x04, 12))
+    emit(_mips_lw(2, 0x5C, 7))
+    emit(_mips_addiu(2, 2, 1))
+    emit(_mips_sw(2, 0x5C, 7))
+    emit(_mips_lw(8, 236, 4))
+    branch("beq", 8, 0, "done")
+    emit(0)
+    emit(_mips_lw(9, 12, 8))
+    branch("beq", 9, 0, "done")
+    emit(0)
+    emit(_mips_lwc1(4, 0x20, 7))     # first_place_boost
+    emit(_mips_lwc1(0, 96, 9))
+    emit(_mips_lwc1(1, 192, 9))
+    emit(_mips_mul_s(1, 1, 4))
+    emit(_mips_add_s(0, 0, 1))
+    emit(_mips_swc1(0, 96, 9))
+    emit(_mips_lwc1(0, 104, 9))
+    emit(_mips_lwc1(1, 200, 9))
+    emit(_mips_mul_s(1, 1, 4))
+    emit(_mips_add_s(0, 0, 1))
+    emit(_mips_swc1(0, 104, 9))
+    emit(_mips_lui(2, 0x3F40))       # 0.75f exhaust flame visual
+    branch("beq", 0, 0, "done")
+    emit(_mips_sw(2, 2616, 8))
+
+    labels["grapple_trailing"] = len(words)
+    emit(_mips_addiu(9, 9, -1))      # target_rank = rank - 1
+    emit(_mips_lw(11, 2592, 28))
+    branch("beq", 11, 0, "done")
+    emit(_mips_slti(2, 11, 9))
+    branch("bne", 2, 0, "scan_ok")
+    emit(0)
+    emit(_mips_addiu(11, 0, 8))
+    labels["scan_ok"] = len(words)
+    emit(_mips_addiu(10, 0, 0))
+    labels["scan_loop"] = len(words)
+    emit(_mips_sll(2, 10, 2))
+    emit(_mips_addu(2, 28, 2))
+    emit(_mips_lw(13, 2608, 2))
+    branch("beq", 13, 0, "scan_next")
+    emit(0)
+    emit(_mips_lb(14, 240, 13))
+    branch("beq", 14, 9, "target_found")
+    emit(0)
+    labels["scan_next"] = len(words)
+    emit(_mips_addiu(10, 10, 1))
+    branch("bne", 10, 11, "scan_loop")
+    emit(0)
+    branch("beq", 0, 0, "done")
+    emit(0)
+
+    labels["target_found"] = len(words)
+    emit(_mips_addiu(2, 0, 1))
+    emit(_mips_sw(2, 0x00, 12))      # active_id = 1
+    emit(_mips_lw(2, 0x0C, 7))
+    emit(_mips_sw(2, 0x04, 12))      # timer_frames
+    emit(_mips_sw(13, 0x08, 12))     # target_car_ptr
+
+    labels["done"] = len(words)
+    emit(_mips_jr(31))
+    emit(0)
+
+    for idx, op_kind, target, rs, rt in fixups:
+        off = labels[target] - (idx + 1)
+        words[idx] = _mips_beq(rs, rt, off) if op_kind == "beq" else _mips_bne(rs, rt, off)
+
+    if V_PU_ACTIVATE + len(words) * 4 > V_PU_ACTIVATE_END:
+        raise ValueError(
+            f"PU_Activate ({len(words) * 4} B) overflows 0x{V_PU_ACTIVATE_END:08x}"
+        )
+    return words
+
+
+def _build_pu_fire_hook() -> list[int]:
+    """Build FirePowerUp intercept for position-weighted custom power-up selection."""
+    words: list[int] = []
+    labels: dict[str, int] = {}
+    fixups: list[tuple[int, str, str, int, int]] = []
+
+    def emit(w: int) -> int:
+        idx = len(words)
+        words.append(w)
+        return idx
+
+    def branch(op_kind: str, rs: int, rt: int, target: str) -> None:
+        idx = emit(0)
+        fixups.append((idx, op_kind, target, rs, rt))
+
+    # Prologue: save $ra, $s0..$s5 (112 bytes, 16-byte aligned)
+    emit(_mips_addiu(29, 29, -112))
+    emit(_mips_sq(31, 0x60, 29))
+    emit(_mips_sq(21, 0x50, 29))
+    emit(_mips_sq(20, 0x40, 29))
+    emit(_mips_sq(19, 0x30, 29))
+    emit(_mips_sq(18, 0x20, 29))
+    emit(_mips_sq(17, 0x10, 29))
+    emit(_mips_sq(16, 0x00, 29))
+
+    emit(_mips_addu(16, 4, 0))  # $s0 = Car*
+    emit(_mips_addu(17, 5, 0))  # $s1 = retail pu_id
+    emit(_mips_addu(18, 6, 0))  # $s2 = arg2
+    emit(_mips_addu(19, 7, 0))  # $s3 = charge_ms
+
+    # $s4 = V_V03_PU_DATA_BASE
+    emit(_mips_lui(20, (V_V03_PU_DATA_BASE >> 16) & 0xFFFF))
+    emit(_mips_ori(20, 20, V_V03_PU_DATA_BASE & 0xFFFF))
+
+    # Active race check (game_state == 4) and custom enabled_mask != 0
+    emit(_mips_lbu(2, 2452, 28))
+    emit(_mips_addiu(3, 0, 4))
+    branch("bne", 2, 3, "do_retail")
+    emit(0)
+    emit(_mips_lw(2, 0x00, 20))
+    branch("beq", 2, 0, "do_retail")
+    emit(0)
+
+    # Map $s0 (Car*) -> $s5 (car_idx in 0..num_cars-1)
+    emit(_mips_lw(3, 2592, 28))
+    branch("beq", 3, 0, "do_retail")
+    emit(_mips_slti(2, 3, 9))
+    branch("bne", 2, 0, "nc_ok")
+    emit(0)
+    emit(_mips_addiu(3, 0, 8))
+    labels["nc_ok"] = len(words)
+    emit(_mips_addiu(21, 0, 0))
+    labels["find_car"] = len(words)
+    branch("beq", 21, 3, "do_retail")
+    emit(_mips_sll(8, 21, 2))
+    emit(_mips_addu(8, 28, 8))
+    emit(_mips_lw(9, 2608, 8))
+    branch("beq", 9, 16, "found_car")
+    emit(0)
+    branch("beq", 0, 0, "find_car")
+    emit(_mips_addiu(21, 21, 1))
+
+    labels["found_car"] = len(words)
+    # Position-weighted roll against 0..127 threshold
+    emit(_mips_jal(V_RAND_FN))
+    emit(0)
+    emit(_mips_andi(8, 2, 0x7F))
+    emit(_mips_lb(9, 240, 16))
+    branch("bne", 9, 0, "load_trailing")
+    emit(0)
+    branch("beq", 0, 0, "check_roll")
+    emit(_mips_lw(10, 0x08, 20))  # chance_leader_128
+    labels["load_trailing"] = len(words)
+    emit(_mips_lw(10, 0x04, 20))  # chance_trailing_128
+    labels["check_roll"] = len(words)
+    emit(_mips_slt(11, 8, 10))
+    branch("beq", 11, 0, "do_retail")
+    emit(0)
+
+    # Custom power-up telemetry + FX + SFX
+    emit(_mips_lw(2, 0x44, 20))
+    emit(_mips_addiu(2, 2, 1))
+    emit(_mips_sw(2, 0x44, 20))
+    branch("bne", 21, 0, "inc_ai_pu")
+    emit(0)
+    emit(_mips_lw(2, 0x48, 20))
+    emit(_mips_addiu(2, 2, 1))
+    branch("beq", 0, 0, "do_fx")
+    emit(_mips_sw(2, 0x48, 20))
+    labels["inc_ai_pu"] = len(words)
+    emit(_mips_lw(2, 0x4C, 20))
+    emit(_mips_addiu(2, 2, 1))
+    emit(_mips_sw(2, 0x4C, 20))
+
+    labels["do_fx"] = len(words)
+    # AttachCarFX(Car*, 9) shockwave energy pulse on car body
+    emit(_mips_addu(4, 16, 0))
+    emit(_mips_jal(V_ATTACH_CAR_FX_FN))
+    emit(_mips_addiu(5, 0, 9))
+
+    # Play3DSound(292, &car->pos, 1.0f, 1.2f)
+    emit(_mips_lui(2, 0x3F80))
+    emit(_mips_mtc1(2, 12))
+    emit(_mips_lui(2, 0x3F99))
+    emit(_mips_ori(2, 2, 0x999A))
+    emit(_mips_mtc1(2, 13))
+    emit(_mips_addiu(4, 0, 292))
+    emit(_mips_jal(V_PLAY_3D_SOUND))
+    emit(_mips_addiu(5, 16, 64))
+
+    # Dispatch V_PU_ACTIVATE($a0=Car*, $a1=car_idx, $a2=custom_id=1, $a3=data_base)
+    emit(_mips_addu(4, 16, 0))
+    emit(_mips_addu(5, 21, 0))
+    emit(_mips_addiu(6, 0, 1))
+    emit(_mips_jal(V_PU_ACTIVATE))
+    emit(_mips_addu(7, 20, 0))
+    branch("beq", 0, 0, "epilogue")
+    emit(0)
+
+    labels["do_retail"] = len(words)
+    emit(_mips_lw(2, 0x40, 20))
+    emit(_mips_addiu(2, 2, 1))
+    emit(_mips_sw(2, 0x40, 20))
+    emit(_mips_addu(4, 16, 0))
+    emit(_mips_addu(5, 17, 0))
+    emit(_mips_addu(6, 18, 0))
+    emit(_mips_jal(V_FIRE_POWERUP_FN))
+    emit(_mips_addu(7, 19, 0))
+
+    labels["epilogue"] = len(words)
+    emit(_mips_lq(31, 0x60, 29))
+    emit(_mips_lq(21, 0x50, 29))
+    emit(_mips_lq(20, 0x40, 29))
+    emit(_mips_lq(19, 0x30, 29))
+    emit(_mips_lq(18, 0x20, 29))
+    emit(_mips_lq(17, 0x10, 29))
+    emit(_mips_lq(16, 0x00, 29))
+    emit(_mips_jr(31))
+    emit(_mips_addiu(29, 29, 112))
+
+    for idx, op_kind, target, rs, rt in fixups:
+        off = labels[target] - (idx + 1)
+        words[idx] = _mips_beq(rs, rt, off) if op_kind == "beq" else _mips_bne(rs, rt, off)
+
+    if V_PU_FIRE_HOOK + len(words) * 4 > V_PU_CAVE_END:
+        raise ValueError(
+            f"PU_Fire_Hook ({len(words) * 4} B) overflows 0x{V_PU_CAVE_END:08x}"
+        )
+    return words
+
+
+def _build_pu_frame_tick() -> list[int]:
+    """Build per-frame updater for active custom power-ups (ID 1: Slipstream Grapple)."""
+    words: list[int] = []
+    labels: dict[str, int] = {}
+    fixups: list[tuple[int, str, str, int, int]] = []
+
+    def emit(w: int) -> int:
+        idx = len(words)
+        words.append(w)
+        return idx
+
+    def branch(op_kind: str, rs: int, rt: int, target: str) -> None:
+        idx = emit(0)
+        fixups.append((idx, op_kind, target, rs, rt))
+
+    # Prologue: save $ra, $s0..$s3 (80 bytes, 16-byte aligned)
+    emit(_mips_addiu(29, 29, -80))
+    emit(_mips_sq(31, 0x40, 29))
+    emit(_mips_sq(19, 0x30, 29))
+    emit(_mips_sq(18, 0x20, 29))
+    emit(_mips_sq(17, 0x10, 29))
+    emit(_mips_sq(16, 0x00, 29))
+
+    emit(_mips_lui(16, (V_V03_PU_DATA_BASE >> 16) & 0xFFFF))
+    emit(_mips_ori(16, 16, V_V03_PU_DATA_BASE & 0xFFFF))
+
+    # Clear custom power-up states whenever outside active racing (game_state != 4)
+    emit(_mips_lbu(2, 2452, 28))
+    emit(_mips_addiu(3, 0, 4))
+    branch("beq", 2, 3, "in_race")
+    emit(0)
+    emit(_mips_addiu(8, 16, 0x80))
+    emit(_mips_addiu(9, 0, 8))
+    labels["clear_all_loop"] = len(words)
+    emit(_mips_sw(0, 0x00, 8))
+    emit(_mips_sw(0, 0x04, 8))
+    emit(_mips_addiu(9, 9, -1))
+    branch("bne", 9, 0, "clear_all_loop")
+    emit(_mips_addiu(8, 8, 32))
+    branch("beq", 0, 0, "epilogue")
+    emit(0)
+
+    labels["in_race"] = len(words)
+    emit(_mips_lw(18, 2592, 28))
+    branch("beq", 18, 0, "epilogue")
+    emit(_mips_slti(2, 18, 9))
+    branch("bne", 2, 0, "cars_ok")
+    emit(0)
+    emit(_mips_addiu(18, 0, 8))
+    labels["cars_ok"] = len(words)
+    emit(_mips_addiu(17, 0, 0))  # $s1 = car_idx
+
+    labels["car_loop"] = len(words)
+    branch("beq", 17, 18, "epilogue")
+    emit(_mips_sll(2, 17, 5))
+    emit(_mips_addu(19, 16, 2))
+    emit(_mips_addiu(19, 19, 0x80))  # $s3 = CarPuState*
+
+    emit(_mips_lw(8, 0x00, 19))     # active_id
+    emit(_mips_lw(9, 0x04, 19))     # timer_frames
+    branch("beq", 8, 0, "next_car")
+    emit(0)
+    branch("beq", 9, 0, "clear_state")
+    emit(0)
+
+    emit(_mips_addiu(9, 9, -1))
+    emit(_mips_sw(9, 0x04, 19))
+
+    emit(_mips_addiu(2, 0, 1))
+    branch("bne", 8, 2, "next_car")
+    emit(0)
+
+    # Load car & target pointers
+    emit(_mips_sll(2, 17, 2))
+    emit(_mips_addu(2, 28, 2))
+    emit(_mips_lw(10, 2608, 2))     # car
+    emit(_mips_lw(11, 0x08, 19))    # target
+    branch("beq", 10, 0, "clear_state")
+    emit(0)
+    branch("beq", 11, 0, "clear_state")
+    emit(0)
+    emit(_mips_lw(2, 268, 10))      # car->finish_time
+    branch("bne", 2, 0, "clear_state")
+    emit(0)
+    emit(_mips_lw(13, 236, 10))     # CarPhysics*
+    branch("beq", 13, 0, "clear_state")
+    emit(0)
+    emit(_mips_lw(12, 12, 13))      # RigidBody*
+    branch("beq", 12, 0, "clear_state")
+    emit(0)
+
+    # dx = target.x - car.x ($f0), dz = target.z - car.z ($f1), dist_sq ($f2)
+    emit(_mips_lwc1(4, 64, 10))
+    emit(_mips_lwc1(5, 64, 11))
+    emit(_mips_sub_s(0, 5, 4))
+    emit(_mips_mul_s(2, 0, 0))
+    emit(_mips_lwc1(4, 72, 10))
+    emit(_mips_lwc1(5, 72, 11))
+    emit(_mips_sub_s(1, 5, 4))
+    emit(_mips_mul_s(3, 1, 1))
+    emit(_mips_add_s(2, 2, 3))
+
+    # Disengage cleanly once pulled alongside (dist_sq <= disengage_sq)
+    emit(_mips_lwc1(10, 0x18, 16))
+    emit(_mips_c_le_s(2, 10))
+    emit(0)
+    branch("bc1t", 0, 0, "disengage_grapple")
+    emit(0)
+
+    # Abort cleanly if target > max_dist_m away (max_dist_sq <= dist_sq)
+    emit(_mips_lwc1(11, 0x1C, 16))
+    emit(_mips_c_le_s(11, 2))
+    emit(0)
+    branch("bc1t", 0, 0, "clear_state_with_cp")
+    emit(0)
+
+    # scale = pull_accel / sqrt(dist_sq)
+    emit(_mips_lwc1(8, 0x10, 16))
+    emit(_mips_rsqrt_s(6, 8, 2))
+
+    # Check horizontal speed cap (vx^2 + vz^2 < max_speed_sq)
+    emit(_mips_lwc1(4, 96, 12))
+    emit(_mips_lwc1(5, 104, 12))
+    emit(_mips_mul_s(14, 4, 4))
+    emit(_mips_mul_s(15, 5, 5))
+    emit(_mips_add_s(14, 14, 15))
+    emit(_mips_lwc1(15, 0x14, 16))
+    emit(_mips_c_le_s(15, 14))
+    emit(0)
+    branch("bc1t", 0, 0, "skip_accel")
+    emit(0)
+
+    emit(_mips_mul_s(14, 0, 6))
+    emit(_mips_add_s(4, 4, 14))
+    emit(_mips_swc1(4, 96, 12))
+    emit(_mips_mul_s(15, 1, 6))
+    emit(_mips_add_s(5, 5, 15))
+    emit(_mips_swc1(5, 104, 12))
+
+    labels["skip_accel"] = len(words)
+    emit(_mips_lw(2, 0x54, 16))
+    emit(_mips_addiu(2, 2, 1))
+    emit(_mips_sw(2, 0x54, 16))
+    branch("beq", 9, 0, "clear_state_with_cp")
+    emit(0)
+    emit(_mips_lui(2, 0x3E80))  # 0.25f active pull exhaust visual
+    branch("beq", 0, 0, "next_car")
+    emit(_mips_sw(2, 2616, 13))
+
+    labels["disengage_grapple"] = len(words)
+    emit(_mips_lw(2, 0x58, 16))
+    emit(_mips_addiu(2, 2, 1))
+    emit(_mips_sw(2, 0x58, 16))
+
+    labels["clear_state_with_cp"] = len(words)
+    emit(_mips_sw(0, 2616, 13))
+
+    labels["clear_state"] = len(words)
+    emit(_mips_sw(0, 0x00, 19))
+    emit(_mips_sw(0, 0x04, 19))
+
+    labels["next_car"] = len(words)
+    emit(_mips_addiu(17, 17, 1))
+    branch("beq", 0, 0, "car_loop")
+    emit(0)
+
+    labels["epilogue"] = len(words)
+    emit(_mips_lq(31, 0x40, 29))
+    emit(_mips_lq(19, 0x30, 29))
+    emit(_mips_lq(18, 0x20, 29))
+    emit(_mips_lq(17, 0x10, 29))
+    emit(_mips_lq(16, 0x00, 29))
+    emit(_mips_jr(31))
+    emit(_mips_addiu(29, 29, 80))
+
+    for idx, op_kind, target, rs, rt in fixups:
+        off = labels[target] - (idx + 1)
+        if op_kind == "beq":
+            words[idx] = _mips_beq(rs, rt, off)
+        elif op_kind == "bne":
+            words[idx] = _mips_bne(rs, rt, off)
+        elif op_kind == "bc1t":
+            words[idx] = _mips_bc1t(off)
+        else:
+            raise ValueError(f"Unknown branch op: {op_kind}")
+
+    if V_PU_FRAME_TICK + len(words) * 4 > V_PU_FRAME_END:
+        raise ValueError(
+            f"PU_Frame_Tick ({len(words) * 4} B) overflows 0x{V_PU_FRAME_END:08x}"
         )
     return words
 
@@ -881,10 +1392,13 @@ def apply_gameplay(
 
     # 6. Solid Spiked-Log Collision + Frame Tick Runtime Table
     so_cfg = cfg.get("solid_obstacles") or {}
+    pu_cfg = cfg.get("custom_powerups") or {}
+    so_enabled = bool(so_cfg.get("enabled", False))
+    pu_enabled = bool(pu_cfg.get("enabled", False))
     obs_list = list(solid_obstacles or [])
     if len(obs_list) > 24:
         raise ValueError(f"solid_obstacles ({len(obs_list)}) exceeds 24-entry table cap")
-    if so_cfg.get("enabled", False):
+    if so_enabled or pu_enabled:
         _expect_u32(elf, V_UPDATE_ALL_CARS_CALL, 0x0C05EDA0, "UpdateAllCars hook")
         _expect_u32(elf, V_V03_DATA_STUB, 0x27BDFF80, "v0.3 data cave guard stub")
         _write_u32(elf, V_V03_DATA_STUB, 0x03E00008)      # jr $31
@@ -893,48 +1407,115 @@ def apply_gameplay(
         if V_V03_DATA_BASE + 0x224 > V_V03_DATA_CAVE_END:
             raise ValueError("v0.3 data table overflows dead cave")
         elf[base_off : base_off + 0x224] = b"\x00" * 0x224
-        hit_r = float(so_cfg.get("hit_radius_m", 1.85))
-        hit_h = float(so_cfg.get("hit_height_m", 2.20))
-        struct.pack_into(
-            "<IfffffffIIIIIffI",
-            elf,
-            base_off,
-            len(obs_list),
-            hit_r * hit_r,
-            hit_h * hit_h,
-            float(so_cfg.get("bounce_scale", -0.50)),
-            float(so_cfg.get("pop_vy", 4.5)),
-            float(so_cfg.get("spin_wy", 3.4)),
-            float(so_cfg.get("spin_wx", 1.8)),
-            float(so_cfg.get("spin_wz", 2.0)),
-            0,  # phase_ghost_mask
-            0,  # total_hits
-            0,  # p1_hits
-            0,  # ai_hits
-            0,  # last_hit_car_idx
-            0.0,  # last_hit_vx_before
-            0.0,  # last_hit_vx_after
-            int(so_cfg.get("cooldown_frames", 60)),
-        )
-        struct.pack_into("<8I", elf, base_off + 0x1E0, *([0xFFFFFFFF] * 8))
-        struct.pack_into("<I", elf, base_off + 0x220, int(so_cfg.get("same_obs_grace_frames", 480)))
-        for idx_o, ob in enumerate(obs_list):
-            tkey = ((int(ob.get("track_group", 0)) & 0xFF) << 8) | (int(ob.get("track_index", 1)) & 0xFF)
+        if so_enabled:
+            hit_r = float(so_cfg.get("hit_radius_m", 1.85))
+            hit_h = float(so_cfg.get("hit_height_m", 2.20))
             struct.pack_into(
-                "<fffI",
+                "<IfffffffIIIIIffI",
                 elf,
-                base_off + 0x60 + idx_o * 16,
-                float(ob["x"]),
-                float(ob["y"]),
-                float(ob["z"]),
-                tkey,
+                base_off,
+                len(obs_list),
+                hit_r * hit_r,
+                hit_h * hit_h,
+                float(so_cfg.get("bounce_scale", -0.50)),
+                float(so_cfg.get("pop_vy", 4.5)),
+                float(so_cfg.get("spin_wy", 3.4)),
+                float(so_cfg.get("spin_wx", 1.8)),
+                float(so_cfg.get("spin_wz", 2.0)),
+                0,  # phase_ghost_mask
+                0,  # total_hits
+                0,  # p1_hits
+                0,  # ai_hits
+                0,  # last_hit_car_idx
+                0.0,  # last_hit_vx_before
+                0.0,  # last_hit_vx_after
+                int(so_cfg.get("cooldown_frames", 60)),
             )
+            struct.pack_into("<8I", elf, base_off + 0x1E0, *([0xFFFFFFFF] * 8))
+            struct.pack_into("<I", elf, base_off + 0x220, int(so_cfg.get("same_obs_grace_frames", 480)))
+            for idx_o, ob in enumerate(obs_list):
+                tkey = ((int(ob.get("track_group", 0)) & 0xFF) << 8) | (int(ob.get("track_index", 1)) & 0xFF)
+                struct.pack_into(
+                    "<fffI",
+                    elf,
+                    base_off + 0x60 + idx_o * 16,
+                    float(ob["x"]),
+                    float(ob["y"]),
+                    float(ob["z"]),
+                    tkey,
+                )
+            applied.append(f"solid_obstacles({len(obs_list)})")
 
-        tick_words = _build_mod_frame_tick()
+        tick_words = _build_mod_frame_tick(run_pu_tick=pu_enabled)
         for idx_w, word in enumerate(tick_words):
             _write_u32(elf, V_MOD_FRAME_TICK + idx_w * 4, word)
         _write_u32(elf, V_UPDATE_ALL_CARS_CALL, _mips_jal(V_MOD_FRAME_TICK))
-        applied.append(f"solid_obstacles({len(obs_list)})")
+
+    # 7. Position-Weighted Custom Power-Up Pool + Slipstream Grapple
+    if pu_enabled:
+        _expect_u32(elf, V_FIRE_POWERUP_CALL, 0x0C05FF4C, "FirePowerUp hook")
+        _expect_u32(elf, V_PU_ACTIVATE, 0x27BDFF60, "v0.3 power-up activate cave guard")
+        _expect_u32(elf, V_V03_PU_DATA_STUB, 0x27BDFF50, "v0.3 power-up data guard stub")
+        _expect_u32(elf, V_P1_PU_AUTOFIRE, 0x27BDFF70, "v0.3 power-up cave guard")
+        _expect_u32(elf, V_PU_FRAME_TICK, 0x27BDFFA0, "v0.3 power-up tick cave guard")
+
+        _write_u32(elf, V_V03_PU_DATA_STUB, 0x03E00008)      # jr $31
+        _write_u32(elf, V_V03_PU_DATA_STUB + 4, 0x00000000)  # nop
+
+        pu_off = car_stats.vaddr_to_file(V_V03_PU_DATA_BASE)
+        pu_size = V_V03_PU_DATA_END - V_V03_PU_DATA_BASE
+        elf[pu_off : pu_off + pu_size] = b"\x00" * pu_size
+
+        enabled_mask = int(pu_cfg.get("enabled_mask", 0x01))
+        ch_trail_pct = float(pu_cfg.get("chance_trailing_pct", 45))
+        ch_lead_pct = float(pu_cfg.get("chance_leader_pct", 20))
+        ch_trail_128 = max(0, min(128, round(ch_trail_pct * 128.0 / 100.0)))
+        ch_lead_128 = max(0, min(128, round(ch_lead_pct * 128.0 / 100.0)))
+
+        sg = pu_cfg.get("slipstream_grapple") or {}
+        sg_dur = int(sg.get("duration_frames", 240))
+        sg_accel = float(sg.get("pull_accel", 0.42))
+        sg_max_spd = float(sg.get("max_pull_speed", 58.0))
+        sg_dis = float(sg.get("disengage_dist_m", 7.5))
+        sg_max_d = float(sg.get("max_pull_dist_m", 120.0))
+        sg_boost = float(sg.get("first_place_boost", 3.5))
+
+        struct.pack_into(
+            "<IIIIfffff",
+            elf,
+            pu_off,
+            enabled_mask,
+            ch_trail_128,
+            ch_lead_128,
+            sg_dur,
+            sg_accel,
+            sg_max_spd * sg_max_spd,
+            sg_dis * sg_dis,
+            sg_max_d * sg_max_d,
+            sg_boost,
+        )
+
+        if ap_cfg.get("enabled", False):
+            _expect_u32(elf, V_P1_POWERUP_TICK_CALL, 0x0C05FFF0, "P1 CarPowerUpTick hook")
+            autofire_words = _build_p1_pu_autofire()
+            for idx_w, word in enumerate(autofire_words):
+                _write_u32(elf, V_P1_PU_AUTOFIRE + idx_w * 4, word)
+            _write_u32(elf, V_P1_POWERUP_TICK_CALL, _mips_jal(V_P1_PU_AUTOFIRE))
+
+        activate_words = _build_pu_activate()
+        for idx_w, word in enumerate(activate_words):
+            _write_u32(elf, V_PU_ACTIVATE + idx_w * 4, word)
+
+        fire_words = _build_pu_fire_hook()
+        for idx_w, word in enumerate(fire_words):
+            _write_u32(elf, V_PU_FIRE_HOOK + idx_w * 4, word)
+        _write_u32(elf, V_FIRE_POWERUP_CALL, _mips_jal(V_PU_FIRE_HOOK))
+
+        pu_tick_words = _build_pu_frame_tick()
+        for idx_w, word in enumerate(pu_tick_words):
+            _write_u32(elf, V_PU_FRAME_TICK + idx_w * 4, word)
+
+        applied.append(f"custom_powerups(mask=0x{enabled_mask:02x})")
 
     out_bytes = bytes(elf)
     car_stats.validate_elf(out_bytes)
