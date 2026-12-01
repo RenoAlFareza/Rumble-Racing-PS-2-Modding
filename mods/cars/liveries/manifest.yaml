@@ -1,0 +1,27 @@
+# Custom Car Liveries Manifest (Fase 1 - Rookie Starter Cars)
+version: "0.1.0"
+
+liveries:
+  - txf_id: 10000
+    tex_id: 2048
+    car: "Widow Maker"
+    internal: "STOCKCAR_1_A"
+    class: "A"
+    file: "10000_widow_maker_A.png"
+    description: "Apex Cyber Cyan-Crimson — electric cyan tendrils on midnight cobalt-carbon body"
+
+  - txf_id: 10066
+    tex_id: 2048
+    car: "The Banger"
+    internal: "MINI_A"
+    class: "A"
+    file: "10066_the_banger_A.png"
+    description: "Stunt Overdrive Gold-Obsidian — deep obsidian slate body with gold/amber racing stripe"
+
+  - txf_id: 10027
+    tex_id: 2048
+    car: "Gamecus"
+    internal: "TRUCK_EA_BIG_A"
+    class: "A"
+    file: "10027_gamecus_A.png"
+    description: "Sunset Rally Cobalt-Amber — fiery sunset orange-amber body with electric cyan stripes"

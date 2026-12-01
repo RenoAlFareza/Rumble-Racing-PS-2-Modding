@@ -1,0 +1,33 @@
+# Gameplay & AI Mods Configuration — Rumble Racing Mod v0.2 (SLES-50120 PAL)
+version: "0.2.0"
+target_elf: "SLES_501.20"
+
+total_unlock:
+  enabled: true
+  unlock_all_cars: true
+  unlock_all_tracks: true   # Safely keeps cut DA4.TRK hidden in Single Race
+
+nightmare_ai:
+  enabled: true
+  single_race:
+    intense: 0.90           # Vanilla: 0.30
+    no_mercy: 1.18          # Vanilla: 0.70 (>1.0 pushes AI past 100% speed/aggression)
+  championship:
+    forgiving: [0.10, 0.30, 0.50, 0.45, 0.55, 0.65, 0.75, 0.65, 0.70, 0.70, 0.80, 0.85, 0.90]
+    intense:   [0.85, 0.86, 0.88, 0.89, 0.90, 0.92, 0.93, 0.94, 0.95, 0.96, 0.98, 0.99, 1.00]
+    no_mercy:  [1.06, 1.08, 1.10, 1.11, 1.12, 1.14, 1.15, 1.16, 1.17, 1.18, 1.20, 1.21, 1.22]
+
+player_ai_autopilot:
+  enabled: true             # Hands Player 1 car driving/stunts/boosts to built-in AI for controller-free testing
+
+auto_race_showcase:
+  enabled: true
+  skip_language_select: true
+  track_group: 0          # DA
+  track_index: 1          # DA2.TRK (The Gauntlet - Cyber Storm + Chaos Remix)
+  laps: 3
+  num_cars: 6
+  difficulty: 2           # 0=Forgiving, 1=Intense, 2=No Mercy (Nightmare AI 1.18)
+  player_car_id: 2        # 2=Widow Maker (Cyber Cyan modded livery txf 10000)
+  player_class: 0         # 0=Rookie (Class A modded livery)
+  include_modded_rivals: true  # Place The Banger (car_id=0) & Gamecus (car_id=28) in slots 1 & 2

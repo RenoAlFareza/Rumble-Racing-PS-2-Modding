@@ -1,0 +1,27 @@
+# The Gauntlet (DA2.TRK) — Cyber Storm Chaos Remix Configuration
+version: "0.2.0"
+enabled: true
+name: "The Gauntlet — Cyber Storm Chaos"
+disc_path: "DATA/LOCDA/DA2.TRK"
+
+visual_theme:
+  mode: "cyber_storm"       # Midnight Indigo / Slate canyon + glowing Cyber Cyan & Neon Magenta accents
+  ambient_v_scale: 0.44     # Darkens daytime rock/sky into midnight atmosphere
+  accent_v_boost: 1.15      # Pops high-saturation signs, arrows, and neon markings
+
+chaos_zones:
+  pattern: "zonasi_berirama"
+  safe_start_nodes: 14      # Keep start/finish straight clear for clean 6-car launch
+  max_segment_len_m: 35.0   # Skip shortcut jump gaps so nothing spawns mid-air
+  slalom_gates:
+    actor_type: 96
+    lateral_offsets: [-3.0, 3.0]
+    y_offset: 0.10
+  corridor_props:
+    actor_type: 2
+    lateral_offsets: [-4.8, 4.8]
+    y_offset: 0.10
+  powerup_surges:
+    actor_type: 8
+    cluster_offsets: [-2.4, 0.0, 2.4]
+    y_offset: 1.15

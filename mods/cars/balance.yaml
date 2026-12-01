@@ -1,0 +1,65 @@
+# Vanilla+ Car Stat Rebalance — Rumble Racing PAL (SLES-50120)
+# Philosophy:
+# - Iconic signature cars (Stock Cars, Gamecus, Maelstrom, Thor, XXS-TOMCAT, Interceptor, Vortex, Super Muscle)
+#   are left completely untouched (archetypes 0, 1, 2, 7, 9, 10, 11, 13).
+# - Underperforming archetypes (RV Camper, Minivan, Sport Truck, Muscle Cruiser, Mantee) receive targeted buffs
+#   so Rookie/Pro/Elite classes stay competitive without breaking arcade drift or stunt-to-boost rhythm.
+# - Mini archetype (The Banger, Escargot) becomes a crisp Stunt & Drift specialist.
+
+version: "0.1.0"
+target_elf: "SLES_501.20"
+
+archetypes:
+  3:
+    label: "Mini Stunt (Stunt/Drift Specialist)"
+    role: "Agile Rookie/Pro stunt specialist with snappier air flip/roll for stunt-to-boost"
+    physics:
+      accel_mult: 0.388
+      air_pitch: 0.072
+      air_roll: 0.215
+    ui_stats: [0.82, 0.84, 0.93]
+
+  4:
+    label: "Muscle Cruiser"
+    role: "Competitive mid-class brawler with reduced high-speed drag"
+    physics:
+      drag: 0.034
+      accel_mult: 0.335
+    ui_stats: [0.76, 0.79, 0.75]
+
+  5:
+    label: "Minivan"
+    role: "Balanced heavy drifter with livelier launch and air rotation"
+    physics:
+      drag: 0.024
+      accel_mult: 0.295
+      air_pitch: 0.085
+      air_roll: 0.185
+    ui_stats: [0.80, 0.82, 0.80]
+
+  6:
+    label: "RV Camper"
+    role: "Viable heavy cruiser (trimmed excess drag & weight while preserving heavy feel)"
+    physics:
+      drag: 0.041
+      accel_mult: 0.255
+      mass_lbs: 3280.0
+      air_pitch: 0.068
+      air_roll: 0.158
+    ui_stats: [0.72, 0.72, 0.78]
+
+  8:
+    label: "Mantee"
+    role: "Slightly stronger acceleration out of drift exits"
+    physics:
+      accel_mult: 0.338
+    ui_stats: [0.82, 0.76, 0.78]
+
+  12:
+    label: "Sport Truck"
+    role: "Off-road/tarmac all-rounder with sharper lateral bite and lower top-end drag"
+    physics:
+      drag: 0.044
+      accel_mult: 0.305
+      lateral_grip: 1.940
+    ui_stats: [0.80, 0.76, 0.86]
