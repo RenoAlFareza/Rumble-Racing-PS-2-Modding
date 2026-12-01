@@ -35,9 +35,9 @@ solid_obstacles:
 
 custom_powerups:
   enabled: true
-  enabled_mask: 0x03        # Bitmask: 0x01=Slipstream Grapple, 0x02=Gravity Slam (Tickets #6-#8 add 0x04..0x10)
-  chance_trailing_pct: 45   # Position-weighted roll when trailing (rank > 0); 55% stays all 11 retail power-ups
-  chance_leader_pct: 20     # Lower catch-up rate in 1st place; 80% stays all 11 retail power-ups
+  enabled_mask: 0x07        # Bitmask: 0x01=Slipstream Grapple, 0x02=Gravity Slam, 0x04=Stunt Overclock
+  chance_trailing_pct: 50   # Position-weighted roll when trailing (rank > 0); 50% stays retail
+  chance_leader_pct: 25     # Lower catch-up rate in 1st place; 75% stays retail
   slipstream_grapple:
     duration_frames: 240    # 4.0s max tether duration
     pull_accel: 0.42        # Smooth magnetic velocity pull per frame (m/s per tick)
@@ -51,6 +51,12 @@ custom_powerups:
     touchdown_boost: 5.5    # Balanced forward burst upon landing (m/s)
     ground_boost: 2.8       # Mild traction pulse when activated on flat ground (m/s)
     level_damp: 0.35        # Pitch/roll angular velocity damping while slamming
+  stunt_overclock:
+    duration_frames: 360    # 6.0s stunt lift & spin overclock window
+    lift_mult: 1.25         # +25% vertical liftoff velocity on ramp launch
+    spin_rate_mult: 1.035   # Per-airborne-frame angular boost (~1.5x flip/roll spin)
+    max_omega: 7.5          # Safety cap on pitch/roll angular speed (rad/s)
+    min_lift_vy: 0.5        # Minimum upward vy (m/s) required to apply ramp lift boost
 
 player_ai_autopilot:
   enabled: true             # Hands Player 1 car driving/stunts/boosts to built-in AI for controller-free testing
