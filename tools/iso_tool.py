@@ -169,7 +169,17 @@ def patch_files(
             clean_path += ";1"
         ent = disc.find(clean_path)
         if not ent:
-            raise FileNotFoundError(f"Disc path not found in ISO9660: {disc_path}")
+            dir_path, fname = clean_path.rsplit("/", 1) if "/" in clean_path else ("", clean_path)
+            new_lba = disc.add_file(dir_path, fname, new_data)
+            disc = iso_edit.EditableDisc(dst_bin)
+            results[disc_path] = {
+                "mode": "added",
+                "old_lba": 0,
+                "new_lba": new_lba,
+                "old_size": 0,
+                "new_size": len(new_data),
+            }
+            continue
 
         old_lba = ent["lba"]
         old_size = ent["size"]

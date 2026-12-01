@@ -175,13 +175,24 @@ def run_build(
     if audit["exe_name"] != "SLES_501.20" or audit["vmode"] != "PAL":
         raise RuntimeError(f"Unexpected disc identity: {audit['exe_name']} / {audit['vmode']}")
 
-    print("[2/7] Extracting clean SLES_501.20, GLBLDATA.PS2, and DATA/LOCDA/DA2.TRK")
+    print("[2/7] Extracting clean SLES_501.20, GLBLDATA.PS2, DA2.TRK, and BB1.TRK/.LSC")
     extracted = _ensure_extracted(
-        master_bin, tmp_dir, audit, ["SLES_501.20", "GLBLDATA.PS2", "DATA/LOCDA/DA2.TRK"]
+        master_bin,
+        tmp_dir,
+        audit,
+        [
+            "SLES_501.20",
+            "GLBLDATA.PS2",
+            "DATA/LOCDA/DA2.TRK",
+            "DATA/LOCBB/BB1.TRK",
+            "DATA/LOCBB/BB1.LSC",
+        ],
     )
     clean_elf = extracted["SLES_501.20"]
     clean_glbl = extracted["GLBLDATA.PS2"]
     clean_da2 = extracted["DATA/LOCDA/DA2.TRK"]
+    da4_trk_bytes = open(extracted["DATA/LOCBB/BB1.TRK"], "rb").read()
+    da4_lsc_bytes = open(extracted["DATA/LOCBB/BB1.LSC"], "rb").read()
 
     print(f"[3/7] Applying The Gauntlet Cyber Storm Chaos remix: {os.path.relpath(track_remix_yaml, _ROOT_DIR)}")
     mod_da2 = os.path.join(tmp_dir, "DA2.TRK.mod")
@@ -220,7 +231,12 @@ def run_build(
     test_bin = os.path.join(dist_dir, "rumble_mod_test.bin")
     elf_bytes = open(mod_elf, "rb").read()
     glbl_bytes = open(mod_glbl, "rb").read()
-    repls = {"SLES_501.20": elf_bytes, "GLBLDATA.PS2": glbl_bytes}
+    repls = {
+        "SLES_501.20": elf_bytes,
+        "GLBLDATA.PS2": glbl_bytes,
+        "DATA/LOCDA/DA4.TRK": da4_trk_bytes,
+        "DATA/LOCDA/DA4.LSC": da4_lsc_bytes,
+    }
     da2_bytes = open(mod_da2, "rb").read() if da2_res.get("enabled") else None
     if da2_bytes is not None:
         repls["DATA/LOCDA/DA2.TRK"] = da2_bytes
@@ -290,6 +306,7 @@ def run_build(
             "elf_bytes": len(elf_bytes),
             "glbldata_bytes": len(glbl_bytes),
             "da2_bytes": len(da2_bytes) if da2_bytes is not None else None,
+            "da4_bytes": len(da4_trk_bytes),
             "vram_bytes": vram_bytes,
             "vram_limit_bytes": ps2_tex.GS_VRAM_LIMIT,
         },
@@ -301,7 +318,16 @@ def run_build(
 
     if verify:
         _verify_build(
-            master_bin, test_bin, elf_bytes, glbl_bytes, da2_bytes, rrmp_path, manifest, tmp_dir
+            master_bin,
+            test_bin,
+            elf_bytes,
+            glbl_bytes,
+            da2_bytes,
+            da4_trk_bytes,
+            da4_lsc_bytes,
+            rrmp_path,
+            manifest,
+            tmp_dir,
         )
 
     print(f"Build completed in {time.time() - t0:.2f}s -> {manifest_path}")
@@ -314,6 +340,8 @@ def _verify_build(
     expected_elf: bytes,
     expected_glbl: bytes,
     expected_da2: bytes | None,
+    expected_da4_trk: bytes,
+    expected_da4_lsc: bytes,
     rrmp_path: str,
     manifest: dict,
     tmp_dir: str,
@@ -322,14 +350,20 @@ def _verify_build(
     disc = iso_edit.EditableDisc(test_bin)
     got_elf = disc.read_file(disc.find("SLES_501.20;1"))
     got_glbl = disc.read_file(disc.find("GLBLDATA.PS2;1"))
+    got_da4_trk = disc.read_file(disc.find("DATA/LOCDA/DA4.TRK;1"))
+    got_da4_lsc = disc.read_file(disc.find("DATA/LOCDA/DA4.LSC;1"))
     assert got_elf == expected_elf, "Re-extracted SLES_501.20 mismatch!"
     assert got_glbl == expected_glbl, "Re-extracted GLBLDATA.PS2 mismatch!"
+    assert got_da4_trk == expected_da4_trk, "Re-extracted DATA/LOCDA/DA4.TRK mismatch!"
+    assert got_da4_lsc == expected_da4_lsc, "Re-extracted DATA/LOCDA/DA4.LSC mismatch!"
     if expected_da2 is not None:
         got_da2 = disc.read_file(disc.find("DATA/LOCDA/DA2.TRK;1"))
         assert got_da2 == expected_da2, "Re-extracted DATA/LOCDA/DA2.TRK mismatch!"
         da2_txf = fourcc.extract_resource(got_da2, "txf ", 1)
         assert ps2_tex.TXFContainer.from_bytes(da2_txf).decode_texture(7168, 0).size == (256, 256)
-    print("  [PASS] Re-extracted SLES_501.20, GLBLDATA.PS2 & DA2.TRK match 100%")
+    test_audit = iso_tool.audit_disc(test_bin)
+    assert test_audit["trk_count"] == 19, f"Expected 19 TRK files (15 retail + 3 FE + DA4), got {test_audit['trk_count']}"
+    print("  [PASS] Re-extracted SLES_501.20, GLBLDATA.PS2, DA2.TRK & DA4.TRK/.LSC match 100% (19 TRKs intact)")
 
     fourcc.verify_ctos_consistency(got_glbl)
     print("  [PASS] GLBLDATA.PS2 Ctos + 111 SWVR 0x6000 alignment verified")

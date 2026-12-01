@@ -176,6 +176,60 @@ class EditableDisc:
         n = (entry['size'] + USIZE - 1) // USIZE
         return self.user(entry['lba'], n)[:entry['size']]
 
+    def add_file(self, dir_path: str, filename: str, data: bytes) -> int:
+        """Append a new file and register its ISO9660+XA record inside dir_path."""
+        d_ent = self.find(dir_path)
+        if not d_ent:
+            raise FileNotFoundError(f"Directory not found in ISO9660: {dir_path}")
+        ents, dir_data = self._dir_entries(d_ent['lba'], d_ent['size'])
+        fname = filename.upper()
+        if ';' not in fname:
+            fname += ';1'
+        tpl_ent = next((e for e in reversed(ents) if (e['flags'] & 2) == 0), None)
+        if not tpl_ent:
+            raise ValueError(f"No file template record in ISO9660 directory: {dir_path}")
+        tpl = dir_data[tpl_ent['rec_off']:tpl_ent['rec_off'] + tpl_ent['rec_len']]
+        t_nlen = tpl[32]
+        xa_off = 33 + t_nlen + (1 if t_nlen % 2 == 0 else 0)
+        xa_tail = tpl[xa_off:]
+
+        need = (len(data) + USIZE - 1) // USIZE
+        new_lba = self.append_sectors(need)
+        self.write_file(new_lba, data)
+
+        name_b = fname.encode('ascii')
+        pad = b'\x00' if (len(name_b) % 2 == 0) else b''
+        rec_len = 33 + len(name_b) + len(pad) + len(xa_tail)
+        if rec_len % 2 != 0 or rec_len > 254:
+            raise ValueError(f"Invalid ISO9660 record length {rec_len} for {fname}")
+
+        rec = bytearray(rec_len)
+        rec[:33] = tpl[:33]
+        rec[0] = rec_len
+        struct.pack_into('<I', rec, 2, new_lba)
+        struct.pack_into('>I', rec, 6, new_lba)
+        struct.pack_into('<I', rec, 10, len(data))
+        struct.pack_into('>I', rec, 14, len(data))
+        rec[25] = 0
+        rec[32] = len(name_b)
+        rec[33:] = name_b + pad + xa_tail
+
+        ins_off = ents[-1]['rec_off'] + ents[-1]['rec_len']
+        sec_end = (ins_off // USIZE + 1) * USIZE
+        if ins_off + rec_len > sec_end:
+            raise ValueError(
+                f"Directory {dir_path} sector full ({ins_off} + {rec_len} > {sec_end})"
+            )
+        sec = d_ent['lba'] + ins_off // USIZE
+        within = ins_off % USIZE
+        with open(self.path, 'r+b') as f:
+            f.seek(sec * SECTOR + UDATA + within)
+            f.write(rec)
+
+        self.patch_volume_space(self.sectors)
+        print(f'{dir_path}/{fname}: NEW -> {new_lba}  ({len(data):,} b, {need} sectors)')
+        return new_lba
+
 
 def relocate(image, path, new_data=None):
     """Move one file's data to fresh sectors at the end of the image.

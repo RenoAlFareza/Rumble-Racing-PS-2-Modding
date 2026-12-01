@@ -72,8 +72,8 @@ player_ai_autopilot:
 auto_race_showcase:
   enabled: true
   skip_language_select: true
-  track_group: 0          # DA
-  track_index: 1          # DA2.TRK (The Gauntlet - Cyber Storm + Chaos Remix)
+  track_group: 7          # DA (slots DA3=0, DA4=1)
+  track_index: 1          # DA4.TRK (Unlocked 16th Track Slot)
   laps: 3
   num_cars: 6
   difficulty: 2           # 0=Forgiving, 1=Intense, 2=No Mercy (Nightmare AI 1.18)

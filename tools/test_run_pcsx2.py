@@ -15,6 +15,7 @@ import sys
 import time
 
 import numpy as np
+import yaml
 from PIL import Image, ImageFile
 
 _TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -526,6 +527,13 @@ def run_test(
         race_shots: dict[str, dict] = {}
         telemetry_log: list[dict] = []
 
+        expected_track = (0, 1)
+        gp_yaml = os.path.join(_ROOT_DIR, "mods", "gameplay.yaml")
+        if os.path.exists(gp_yaml):
+            with open(gp_yaml, encoding="utf-8") as fy:
+                sc_cfg = (yaml.safe_load(fy) or {}).get("auto_race_showcase") or {}
+            expected_track = (int(sc_cfg.get("track_group", 0)), int(sc_cfg.get("track_index", 1)))
+
         if full_race:
             print(f"[4/4] Monitoring full 3-lap auto-race (timeout={timeout_s:.0f}s)...")
             ee_base = ram_info["ee_base_int"]
@@ -570,7 +578,7 @@ def run_test(
                         race_start_t = now
                         race_start_elapsed_s = round(elapsed, 2)
                         assert tel["is_demo"] == 0, f"Unexpected Attract Demo (is_demo={tel['is_demo']})"
-                        assert tel["track"] == (0, 1), f"Unexpected track {tel['track']}"
+                        assert tel["track"] == expected_track, f"Unexpected track {tel['track']} != {expected_track}"
                         if tel["p1_car"] != (2, 0):
                             print(f"  [WARN] slot0 now {tel['p1_car']} (grid may be re-sorted)")
                         print(
@@ -712,9 +720,11 @@ def run_test(
                 raise RuntimeError("Timed out waiting for game_state == 4 (race start)")
             if "05_race_finish" not in captured_milestones:
                 raise RuntimeError("Race did not reach finish state (game_state=13 or fe_state=1500)")
-            assert last_tel and last_tel["obs_hits"] > 0, (
-                f"Expected obs_hits > 0 during 3-lap race, got {last_tel}"
-            )
+            assert last_tel is not None
+            if last_tel["track"] == (0, 1):
+                assert last_tel["obs_hits"] > 0, (
+                    f"Expected obs_hits > 0 during 3-lap race, got {last_tel}"
+                )
             assert last_tel["pu_p1"] > 0 and last_tel["pu_ai"] > 0, (
                 f"Expected both P1 and AI custom power-up activations > 0, got {last_tel}"
             )
