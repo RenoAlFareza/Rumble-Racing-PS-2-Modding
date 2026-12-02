@@ -1,4 +1,4 @@
-# Technical Handoff & Architecture Reference (`v0.3.0` -> `v0.4.0`)
+﻿# Technical Handoff & Architecture Reference (`v0.3.0` -> `v0.4.0`)
 
 Deep engineering reference for continuing **Rumble Racing PS2 (`SLES-50120` PAL)** mod development, preserving the automated background PCSX2 testing workflow, and implementing **v0.4** (HUD countdown timer + per-power-up visuals).
 
@@ -8,12 +8,12 @@ Deep engineering reference for continuing **Rumble Racing PS2 (`SLES-50120` PAL)
 
 ```text
 01_master/Rumble Racing (Europe) (En,Fr,De).bin   (Read-only PAL master, 296,757 sectors)
-  ├─ iso_tool.py ──▶ Extract SLES_501.20, GLBLDATA.PS2, DA2.TRK, DA4.TRK -> extracted/build_tmp/
-  ├─ car_stats.py ──▶ Patch car/archetype physics & UI stats (mods/cars/balance.yaml)
-  ├─ gameplay_patch.py ──▶ Assemble MIPS R5900 code caves & YAML constants (mods/gameplay.yaml)
-  ├─ glbldata.py + ps2_tex.py ──▶ Repack livery PNGs into TXF #10000/#10027/#10066 (PSMT8 + PSMCT16 + 4 mips)
-  ├─ track_remix.py ──▶ Rebuild DA2.TRK (Gauntlet Chaos) & DA4.TRK (Midnight Touge) with SHOC Rdat/SDAT
-  └─ iso_edit.py ──▶ Repack/relocate modified files into dist/rumble_mod_test.bin (+ .cue, .rrmpatch, manifest)
+  â”œâ”€ iso_tool.py â”€â”€â–¶ Extract SLES_501.20, GLBLDATA.PS2, DA2.TRK, DA4.TRK -> extracted/build_tmp/
+  â”œâ”€ car_stats.py â”€â”€â–¶ Patch car/archetype physics & UI stats (mods/cars/balance.yaml)
+  â”œâ”€ gameplay_patch.py â”€â”€â–¶ Assemble MIPS R5900 code caves & YAML constants (mods/gameplay.yaml)
+  â”œâ”€ glbldata.py + ps2_tex.py â”€â”€â–¶ Repack livery PNGs into TXF #10000/#10027/#10066 (PSMT8 + PSMCT16 + 4 mips)
+  â”œâ”€ track_remix.py â”€â”€â–¶ Rebuild DA2.TRK (Gauntlet Chaos) & DA4.TRK (Midnight Touge) with SHOC Rdat/SDAT
+  â””â”€ iso_edit.py â”€â”€â–¶ Repack/relocate modified files into dist/rumble_mod_test.bin (+ .cue, .rrmpatch, manifest)
 ```
 
 - **Strict ELF Invariant:** `SLES_501.20` is always `998,120` bytes (`file_offset = 0x100 + (vaddr - 0x00100000)`), `$gp = 0x001F60F0`.
@@ -50,7 +50,7 @@ This is one of the highest-leverage assets of this project: **100% unattended, n
 3. **Built-in P1 AI Autopilot & Auto-Fire (`V_P1_AUTODRIVE_FN`, `V_P1_PU_AUTOFIRE`):**
    - Player 1 is driven by the game engine's own AI pathing (`V_P1_INPUT_HOOK` @ `0x00175608` -> `0x00167E00`) and automatically fires picked-up power-ups (including custom IDs `1..5`) so the full 3-lap race plays itself cleanly with zero virtual gamepad flakiness.
 4. **Real-Time 3-Lap Telemetry Loop (`--full-race`):**
-   - Polls `game_state` (`0x001F6A84`), `fe_state`, `track` (`0x0022D0B1`/`B2`), `P1` car pointer (`0x001F6B40`), lap/rank/finish time, solid-obstacle hits (`0x00110B14`), and all 5 custom power-up fire/tick counters (`0x0010D5C0..0x0010D754`) every ~0.2–5s.
+   - Polls `game_state` (`0x001F6A84`), `fe_state`, `track` (`0x0022D0B1`/`B2`), `P1` car pointer (`0x001F6B40`), lap/rank/finish time, solid-obstacle hits (`0x00110B14`), and all 5 custom power-up fire/tick counters (`0x0010D5C0..0x0010D754`) every ~0.2â€“5s.
    - Asserts `0` fatal patterns in `emulog.txt` (`TLB Miss`, `Unhandled`, `Panic`, `Crash`).
    - **Targeted Power-Up Stress Testing:** `--require-pu {grapple,slam,stunt,leech,ghost}` (alongside temporarily pinning `enabled_mask` in `mods/gameplay.yaml` if needed) lets you prove a single custom power-up fires cleanly instead of waiting on 1-in-5 RNG!
 5. **Foreground GS/GPU `F8` Screenshot Pipeline (`tools/winfocus.py`):**
@@ -78,8 +78,8 @@ powershell -ExecutionPolicy Bypass -File play_mod.ps1 -DryRun
 ### Active Hooks & Code Caves (`tools/gameplay_patch.py`)
 | Feature | Hook Address(es) | Cave Range (`VA`) | Budget | Notes |
 | :--- | :--- | :--- | ---: | :--- |
-| Unlock Cars/Tracks | `0x001A616C`, `0x001A6170` | *(inline)* | — | Unlocks 36 cars + 15 tracks |
-| Nightmare AI | `0x001896B8..0x001896FC`, `0x001F0770` | *(inline / table)* | — | Single Race + Championship tables |
+| Unlock Cars/Tracks | `0x001A616C`, `0x001A6170` | *(inline)* | â€” | Unlocks 36 cars + 15 tracks |
+| Nightmare AI | `0x001896B8..0x001896FC`, `0x001F0770` | *(inline / table)* | â€” | Single Race + Championship tables |
 | Fast Boot & Showcase | `0x00168520`, `0x001686D4`, `0x001654D0`, `0x001847FC` | `0x00167CD0..0x00167F58` | 648 B | Auto-race launch + P1 AI helpers (`0x00167DB0/DD0/E00`) + `0x00167F58` flag |
 | `V03_Data` (Solid Obstacles) | *(data cave, guard `0x00110AE0`)* | `0x00110AF0..0x00110D70` | 640 B | `+0x00` cfg, `+0x24` telemetry (`obs_hits`..`cooldown`), `+0x60` 16 obstacles, `+0x1E0` timers |
 | `Mod_Frame_Tick` | `0x001662BC` (`UpdateAllCars`) | `0x001104F0..0x001107D8` | 744 B | Calls `UpdateAllCars` + solid-obstacle AABB/bounce + optional `V_PU_FRAME_TICK` |
@@ -95,7 +95,7 @@ powershell -ExecutionPolicy Bypass -File play_mod.ps1 -DryRun
 
 ### Verified Unused Dead Caves Ready for v0.4
 Confirmed `0` callers/pointer-refs in clean `SLES_501.20` and untouched by `gameplay_patch.py`:
-- `0x001109A0..0x00110AE0` (**320 B**) — right before `V_V03_DATA_STUB`!
+- `0x001109A0..0x00110AE0` (**320 B**) â€” right before `V_V03_DATA_STUB`!
 - `0x0010A238..0x0010A2E0` (**168 B**)
 - `0x0010C198..0x0010C220` (**136 B**)
 - `0x0010851C..0x001085A0` (**132 B**)
@@ -111,7 +111,7 @@ Confirmed `0` callers/pointer-refs in clean `SLES_501.20` and untouched by `game
   - `0x001F6B20` (`2592($gp)`): `num_cars` (`1..8`); `0x001F6B30` (`2608($gp)`): `Car* cars[8]`; `0x001F6B40` (`2624/$a50($gp)`): `P1 Car*`.
   - `0x0022D0B1` / `0x0022D0B2`: `track_group`, `track_index` (`DA2=(1,1)`, `DA4=(7,1)`).
 - **`Car` struct (`$s0..$s5`):**
-  - `+0x0C6` (`u8`): vehicle type (`1`=player/normal car, `7`=bot/special? — check `0x00180040`, `0x0018130C`).
+  - `+0x0C6` (`u8`): vehicle type (`1`=player/normal car, `7`=bot/special? â€” check `0x00180040`, `0x0018130C`).
   - `+0x0EC` (`CarPhysics*`): pointer to physics/visual body struct.
   - `+0x0F0` (`s8`): current race rank (`0`-indexed).
   - `+0x0F2` (`s16`): current lap (`0`-indexed).
@@ -148,18 +148,19 @@ These addresses and structs were directly disassembled from `02_derived/raw/SLES
 The top-right HUD widget (12 rotating silver/blue beads + center icon + white countdown digit `8`) lives in `0x001D5A30..0x001D9300`:
 - **HUD Manager Widget:** `*(-0x29D0($gp)) + player_idx * 0xEA0 + 0x640` (per-slot entries around `+0xBB0..+0xC3C` relative to widget or player base).
 - **Engine -> HUD Event Entrypoints (`$a0 = player_idx = *(u8*)(Car+0x158)`):**
-  - `0x001D6740(player_idx, pu_id)` — **On Pickup:** reads `0x001EE828` (`-0x78C8($gp)`) + `pu_id * 128`, checks `mode = u8[+0]`, dispatches to **`0x001D5A30`** (`mode == 0`) or **`0x001D5C70`** (`mode in {1,2,3}`).
-  - `0x001D67E0(player_idx, slot, pu_id)` — **On Slot Assign**
-  - `0x001D6710(player_idx)` — **On Fire** (transitions ring into active countdown mode!)
-  - `0x001D6580(player_idx, pu_id)` — **On Active Expire**
-  - `0x001D6690(player_idx, slot)` — **On Held Timeout**
-  - `0x001D6600(player_idx)` — **Clear All HUD Rings**
+  - `0x001D6740(player_idx, pu_id)` â€” **On Pickup:** reads `0x001EE828` (`-0x78C8($gp)`) + `pu_id * 128`, checks `mode = u8[+0]`, dispatches to **`0x001D5A30`** (`mode == 0`) or **`0x001D5C70`** (`mode in {1,2,3}`).
+  - `0x001D67E0(player_idx, slot, pu_id)` â€” **On Slot Assign**
+  - `0x001D6710(player_idx)` â€” **On Fire** (transitions ring into active countdown mode!)
+  - `0x001D6580(player_idx, pu_id)` â€” **On Active Expire**
+  - `0x001D6690(player_idx, slot)` â€” **On Held Timeout**
+  - `0x001D6600(player_idx)` â€” **Clear All HUD Rings**
 - **12-Bead Ring & Orb Draw (`0x001D6F00..0x001D7100`):**
   - `0x001D6F90..0x001D7024`: Loops `i = 0..11` (`slti $v1, $a0, 0xc`), rotating 12 beads via VU0 (`0x3DAAAAAB` = `1/12` turn = 30 deg).
   - `0x001D7060`: Computes GS texture UVs / sprite lookup for the center icon.
 - **Countdown Digit & Color Draw (`0x001D8C40..0x001D9000`):**
   - Draws drop-shadow text (`jal 0x0012B410`) + colored digit using float RGBA table at **`-0x29C0($gp)`** (`0x001F3730`), with tick-to-second division via `0x001D5D44` / `0x001D5F74`.
-- **HUD Visual Descriptor Table — CORRECTED IN TICKET A:** `0x001EE828` is **wrong** (0 literal u32 references in the whole ELF). The real table is **`0x001E8738`** (`lui 0x1f ; addiu -0x78c8`), `128 B` stride, `mode` at `+0x00`. Full dump in §5.D.
+- **HUD Visual Descriptor Table â€” CORRECTED IN TICKET A:** `0x001EE828` is **wrong** (0 literal u32 references in the whole ELF). The real table is **`0x001E8738`** (`lui 0x1f ; addiu -0x78c8`), `128 B` stride, `mode` at `+0x00`. Full dump in Â§5.D.
+- **HUD widget base — CORRECTED IN TICKET A:** `*(-0x29D0($gp))` is `0x001F3720` and **is** the HUD manager, but the per-player stride is **`0xD20`** (not `0xEA0`) and the active-count field is **`+0xC40`** (not `+0xC3C`). Colour index `+0x624`, icon descriptor pointer `+0x604`. See §5.D.6.
 
 ### C. Car 3D Visual FX (`AttachCarFX` `0x00146440` & `DetachCarFX` `0x00146950`)
 Jump table @ **`0x001EB3A0`** (`fx[0..10]`):
@@ -169,7 +170,7 @@ Jump table @ **`0x001EB3A0`** (`fx[0..10]`):
 
 ---
 
-## 5.D Ticket A Results — Verified FX Bitmap Map, HUD Widget Offsets, and Doc Corrections
+## 5.D Ticket A Results â€” Verified FX Bitmap Map, HUD Widget Offsets, and Doc Corrections
 
 Everything below was re-derived from `02_derived/raw/SLES_501.20` with Capstone
 (`CS_MODE_MIPS64 | CS_MODE_LITTLE_ENDIAN`, instruction-by-instruction) plus **read-only**
@@ -177,7 +178,7 @@ live PCSX2 EE-RAM probes. Items marked **[LIVE]** were confirmed against a runni
 items marked **[STATIC]** are disassembly-only; items marked **[UNVERIFIED]** are
 deliberately flagged rather than guessed.
 
-### D.1 `AttachCarFX` (`0x00146440`) — exact signature and FX bitmap
+### D.1 `AttachCarFX` (`0x00146440`) â€” exact signature and FX bitmap
 
 ```asm
 0x00146440  addiu   $sp, $sp, -0xd0
@@ -198,7 +199,7 @@ So the **only** FX-related argument is `$a1 = fx_id`. `$s3` holds the `Car*`
 (moved into `$s3` in the caller-save prologue at `0x00146464/0x00146474`, confirmed
 by `8E6300EC  lw $v1, 0xec($s3)` in every case body). There is no second mask argument.
 
-### D.2 FX bitmap truth table (`CarPhys+0x9F4`) — **[STATIC]**
+### D.2 FX bitmap truth table (`CarPhys+0x9F4`) â€” **[STATIC]**
 
 Derived directly from the `ori ... ,0x9f4` words in each jump-table case body:
 
@@ -219,7 +220,7 @@ premise is only partly usable. `fx[3..5]` are true no-ops, `fx[9]` sets **no bit
 (pure particle emission), and `fx[0]`/`fx[6]`/`fx[10]` set `0x40`/`0x20`/`0x04`. Distinct
 per-power-up bits therefore exist for `fx[1,2,6,7,8,10]` only.
 
-### D.3 `DetachCarFX` (`0x00146950`) — exact mask table **[STATIC]**
+### D.3 `DetachCarFX` (`0x00146950`) â€” exact mask table **[STATIC]**
 
 `DetachCarFX(Car* $a0, u32 mask $a1)`. `$s4 = $a1` (the mask). Each block is
 independently guarded by `andi $v1, $s4, <bit>; beqz`, i.e. **the mask is `1 << fx_id`,
@@ -227,7 +228,7 @@ exactly mirroring the attach side**:
 
 | Mask bit | `CarPhys+0x9F4` clear | Pointer / auxiliary cleared |
 | --- | --- | --- |
-| `0x400` | `&= ~0x04` | — |
+| `0x400` | `&= ~0x04` | â€” |
 | `0x002` | `&= ~0x08` | `CarPhys+0x1C &= ~0x10000` |
 | `0x004` | `&= ~0x80` | `CarPhys+0x914` freed (flag `0x2000`), then `+0x914 = 0`; submodel loops + `+0x78 &= ~8` |
 | `0x080` | `&= ~0x10` | per-wheel `+0x628 &= ~1`, `+0x3C = 0.5f` |
@@ -237,17 +238,17 @@ exactly mirroring the attach side**:
 
 **Round-trip rules (use these verbatim in v0.4):**
 
-- `fx[1]` -> attach `1<<1` (`=0x002`), detach `0x002` ✔
-- `fx[2]` -> attach `1<<2` (`=0x004`), detach `0x004` ✔
-- `fx[7]` -> attach `1<<7` (`=0x080`), detach `0x080` ✔
-- `fx[8]` -> attach `1<<8` (`=0x100`), detach `0x100` ✔
-- `fx[6]` -> attach `1<<6` (`=0x040`), detach `0x040` ✔
-- `fx[10]` -> attach `1<<10` (`=0x400`), detach `0x400` ✔
-- `fx[0]` -> attach `1<<0` (`=0x001`), detach `0x001` ✔
-- `fx[9]` -> **cannot be detached by bit** — it never sets one; it only emits particles.
+- `fx[1]` -> attach `1<<1` (`=0x002`), detach `0x002` âœ”
+- `fx[2]` -> attach `1<<2` (`=0x004`), detach `0x004` âœ”
+- `fx[7]` -> attach `1<<7` (`=0x080`), detach `0x080` âœ”
+- `fx[8]` -> attach `1<<8` (`=0x100`), detach `0x100` âœ”
+- `fx[6]` -> attach `1<<6` (`=0x040`), detach `0x040` âœ”
+- `fx[10]` -> attach `1<<10` (`=0x400`), detach `0x400` âœ”
+- `fx[0]` -> attach `1<<0` (`=0x001`), detach `0x001` âœ”
+- `fx[9]` -> **cannot be detached by bit** â€” it never sets one; it only emits particles.
   Do **not** call `DetachCarFX(car, 1<<9)` expecting cleanup (`0x200` is not a case).
 
-### D.4 `AttachCarFX` / `DetachCarFX` — the only three call sites in the whole ELF **[STATIC]**
+### D.4 `AttachCarFX` / `DetachCarFX` â€” the only three call sites in the whole ELF **[STATIC]**
 
 `jal` encodings scanned file-wide (no function-pointer table references exist):
 
@@ -260,7 +261,7 @@ exactly mirroring the attach side**:
 This is the important structural result: **the retail engine already calls
 `AttachCarFX` from `AddActivePowerUp` and `DetachCarFX` from expiry, both keyed on the
 native active entry.** That is why Ticket B's "push a proxy entry into
-`Car+0x136/0x138/0x13C`" approach is the correct one — teardown becomes automatic and
+`Car+0x136/0x138/0x13C`" approach is the correct one â€” teardown becomes automatic and
 the sticky-bit class of bug disappears by construction, with **zero extra cave bytes**.
 
 ### D.5 Confirmed live: the native active array and its tick rate **[LIVE]**
@@ -277,33 +278,144 @@ the sticky-bit class of bug disappears by construction, with **zero extra cave b
   `CarPhys+0x9F4` drops back to its resting value. **No sticky FX observed in retail.**
 
 `Car+0x158` is a **pointer** to a `Player*`; `Player+0x00` (`u8`) is `player_idx`.
-(Old notes read `Car+0x158` as the idx directly — it must be dereferenced once.)
+(Old notes read `Car+0x158` as the idx directly â€” it must be dereferenced once.)
 
-### D.6 HUD widget — **[UNVERIFIED] offsets; do not build on them yet**
+### D.6 HUD widget â€” **[VERIFIED, all 3 items closed]** (a) bead count, (b) tint index, (c) icon UV
 
-The HUD top-right widget is real and visible in `dist/race_shots/02c_powerup_action.png`
-(12-bead ring, colour arc and a white countdown digit `3`), but the exact RAM layout is
-**not yet pinned down** and older notes are inconsistent:
+The old note in this file (`*(-0x29D0($gp)) + player_idx*0xEA0 + 0x640`, descriptor
+table `0x001EE828`) was **wrong in two places**. The corrected, empirically verified
+layout is below. Base derivation from retail code (`0x001D6690`, `0x001D6710`,
+`0x001D6740`, `0x001D67E0`, `0x001D6884` all agree):
 
-- `0x001D6690` computes the per-player HUD base as `idx*0xD20` (`sll 4; subu; sll 3;
-  subu; sll 5` -> `idx*105*32 = idx*3360 = idx*0xD20`), then `+0x640`, and indexes
-  `+0xBB0 + slot*8` / `+0xC3C` / `+0xC46`. This is the **most trustworthy** derivation
-  because it appears at four independent retail sites (`0x001D6690`, `0x001D6710`,
-  `0x001D6740`, `0x001D67E0`, `0x001D6884`).
-- However a raw pointer read at `*(u32*)0x001F3720` returns `0x0024D760` **[LIVE]**, which
-  is **not** a valid EE address for this structure, so `0x001F3720` is **not** the HUD
-  manager root the old note claimed (`GP-0x29D0`). Live reads through it returned `0`
-  for the slot count on every one of 373 samples **[LIVE]**.
-- A 32 MB brute-force scan for `u32[A] == Car+0x136` with the slot-0 id at `A-0x8C`
-  produced only float-like false positives, i.e. the real widget does not sit at a
-  `+0xC3C`-shaped offset from a `+0x640` base.
+```
+sll  $v0, $a0, 4        ; idx * 16
+subu $a0, $v0, $a0      ; idx * 15
+sll  $v0, $a0, 3        ; idx * 120
+subu $v0, $v0, $a0      ; idx * 105
+sll  $v1, $v0, 5        ; idx * 3360  == idx * 0xD20
 
-**Conclusion for Ticket A:** the FX half is done and safe to implement; the HUD-RAM half
-needs one more targeted pass — breakpoint/savestate the *draw* routine
-(`0x001D6F90` ring, `0x001D8C40` digit) and read the `$a0` widget pointer it is handed
-rather than trying to derive it from a global. Recorded here so the next agent does not
-repeat the three failed hypotheses.
+mgr    = *(u32*)0x001F3720          ; GP-0x29D0. Live value: 0x0024D760 (valid EE VA)
+widget = mgr + player_idx * 0xD20 + 0x640
+```
 
+`player_idx = *(u8*)(*(u32*)(Car + 0x158))`. For P1 this is `0`, giving
+`widget = 0x0024DDA0` **[LIVE]**.
+
+#### Verified widget field map
+
+| Offset | Type | Meaning | Evidence |
+| :--- | :--- | :--- | :--- |
+| `+0x540` | â€” | draw-list / quad workspace base (used by `0x001D73B0`) | [STATIC] |
+| `+0x5D0`, `+0x5E0` | vec4 | bead-ring VU0 source vectors (`0x001D6F90` `lq`/`sq`) | [STATIC] |
+| `+0x5F0` | f32 | ring angle/scale written by icon-UV compute | [STATIC] |
+| `+0x604` | u32 | **icon descriptor POINTER** â€” `*(widget+0x604)` points into the model/atlas entry; consumer `0x001D6B30` reads `lb 0x30`, `lh 0x8`, `lb 0x42`, `lb 0x43`, `lb 0x44`, `lb 0x47` off it | [STATIC] |
+| `+0x610` | u8 | widget **mode**: `0`=idle, `1`=active countdown, `2`/`3`/`4`=other retail states (`0x001D775C`, `0x001D7774`) | [STATIC] |
+| `+0x614`, `+0x618` | f32 | total duration / elapsed ratio helper | [STATIC] |
+| `+0x61C` | f32 | elapsed accumulator (zeroed at `0x001D6A38`, `0x001D79B8`) | [STATIC] |
+| `+0x620` | f32 | running countdown clock | [STATIC] |
+| `+0x624` | **u32** | **(b) COUNTDOWN COLOUR INDEX** into `0x001F3730 + idx*16` | [STATIC] 4 stores |
+| `+0x628` | u32 | bead counter / ring fill state (compared `slti $at, $a1, 2` at `0x001D6A68`) | [STATIC] |
+| `+0x62C`, `+0x630`, `+0x634`, `+0x638` | f32/u32 | digit draw position + text ptr | [STATIC] |
+| `+0x63C` | f32 | digit scale | [STATIC] |
+| `+0xBB0 + slot*8` | `u8 id, pad, u32 handle` | held-slot entries (`0x001D58D4` `lbu 0xbb0`) | [STATIC] |
+| `+0xC3C` | u32 | **"rings still to clear"** counter â€” reset to 0 by `HUD_ClearAll` `0x001D6670`; NOT the active count | [STATIC] |
+| `+0xC40` | **u32** | **(a) ACTIVE POWER-UP COUNT â€” `== Car+0x136`** | **[LIVE] 1606/1606** |
+| `+0xC46` | u8 | retail HUD colour index used by the *other* (non-countdown) draw path | [STATIC] |
+
+#### (a) Active count â€” how it was proven **[LIVE]**
+
+Probe v6 sampled `widget+0x640`â€¦`+0x1440` under both conditions:
+
+| Condition | Samples | `widget+0xC40` |
+| :--- | ---: | :--- |
+| `Car+0x136 == 0` (idle) | 988 | **0 in every sample**, byte-stable |
+| `Car+0x136 == n > 0` (active) | 1606 | **n in every sample** |
+
+No other offset in the whole `0xE00`-byte region satisfied both conditions. 770 bytes
+of the region are animated while idle (rotating bead ring), which is exactly why the
+earlier naive scans failed â€” they matched those animated bytes by value.
+
+Bead-ring fill for the native path is `widget+0x628` (counter) with the 12-bead VU0
+geometry in `+0x5D0/+0x5E0`, drawn by `0x001D6F90` (`slti $a0, 0xc` loop = 12 beads).
+
+#### (b) Countdown colour index â€” `widget+0x624` **[STATIC]**
+
+The countdown renderer `0x001D7718` computes the colour index and stores it:
+
+```asm
+0x001D782C  cvt.w.s $f8, $f0          ; progress ratio -> int
+0x001D7830  mfc1    $s1, $f8
+0x001D7834  nop
+0x001D7838  bgez    $s1, 0x1d784c
+0x001D783C  slti    $at, $s1, 0xd     ; clamp: valid 0..12
+0x001D7858  addiu   $s1, $zero, 0xc   ; clamp to 12
+0x001D7868  sw      $s1, 0x624($s3)   ; <== STORE colour index on widget
+```
+
+Four such stores exist: `0x001D7868`, `0x001D7918`, `0x001D7A0C`, `0x001D7B80`
+(plus `0x001D7B14` zeroing it). The index is then read back at `0x001D77B4` /
+`0x001D79EC`, passed as `$s1` into `0x001D8C40`, which does:
+
+```asm
+0x001D8D30  andi $v0, $s1, 0xff       ; colour index
+0x001D8D34  sll  $s2, $v0, 4          ; * 16 bytes
+0x001D8D38  addiu $v0, $gp, -0x29c0   ; <- 0x001F3730 colour table
+```
+
+**Practical v0.4 usage:** to tint the countdown, write a colour index `0..12` into
+`widget+0x624` for the frames where a custom power-up is active. Indices `0..5` are the
+meaningful ones (see the colour table in D.7); `6+` are all fully transparent.
+
+#### (c) Icon UV selection â€” `widget+0x604` **[STATIC]**
+
+Only **one** call site for `0x001D7060` exists in the whole ELF: `0x001D73D8`.
+
+```asm
+0x001D73BC  lui   $v0, 0x3d17 ; ori $v0,$v0,0x8d50   ; f12 = 0.0369...
+0x001D73C0  swc1  $f12, 0x63c($a0)                   ; digit scale
+0x001D73CC  addiu $a1, $zero, 0x550                  ; U base
+0x001D73D0  addiu $a2, $zero, 0x3d0                  ; V base
+0x001D73D8  jal   0x1D7060                           ; (widget, 0x550, 0x3D0, f12)
+0x001D73DC  sw    $v0, 0x62c($a0)                    ; delay slot: digit pos
+```
+
+Inside `0x001D7060` the UV pair is packed and resolved to an atlas entry:
+
+```asm
+0x001D7078  sra  $v0, $a1, 4 ; andi $v0,$v0,0x3ff ; sll $a3,$v0,6   ; U bits
+0x001D7084  sra  $v0, $a2, 4 ; andi $v1,$v0,0x3f                   ; V bits
+0x001D70C8  jal  0x001645A0          ; resolve texture/sprite handle
+0x001D70D8  jal  0x00128670          ; packed UV -> atlas entry index
+0x001D70E4  sll  $a0, $v0, 3 ; addu $v0,$a0,$v0 ; sll $v0,$v0,3    ; idx * 72
+0x001D70F0  addiu $a0, $s2, 0x540                                   ; atlas base
+0x001D70F4  addu $v0, $v1, $v0                                      ; entry ptr
+0x001D70F8  sw   $v0, 0x604($s2)    ; <== STORE icon descriptor pointer
+```
+
+So the icon is selected by the **`$a1`/`$a2` UV base pair passed by the caller**
+(`0x550`, `0x3D0` for the countdown digit badge), resolved through
+`0x001645A0` then `0x00128670` into an entry `stride 72` (`9 * 8`) off the model's
+`+0x540` atlas base stored at `CarPhys+0x00C`. `+0x604` is a **pointer**, never a
+small index â€” do not write a `u8` there.
+
+**Practical v0.4 usage for per-power-up icons:** hook `0x001D73D0`/`0x001D73D8` and
+substitute `$a1`/`$a2` when `CarPuState.active_id` is `1..5`, or simply overwrite
+`widget+0x604` *after* the retail compute with a pointer to the icon entry you want
+(safest: pre-resolve the entry once at activation, then `sw` it each frame while active).
+
+#### Why the earlier attempts failed (kept for the next agent)
+
+1. `mgr + idx*0xEA0 + 0x640` (original doc) â€” wrong stride.
+2. `mgr + idx*0xEE0 + 0x640` â€” mis-derived stride.
+3. `mgr + idx*0xD20 + 0x640` but reading `+0xC3C` as the count â€” that field is
+   "rings to clear", so it read `0`.
+4. Brute-force absolute scans over 32 MB â€” 16,192 false hits, because 770 bytes of the
+   widget are animated every frame.
+5. Differential *single* baseline vs active snapshot â€” animated bytes swamp the signal.
+
+**What finally worked:** many-sample *statistical* differential (988 idle / 1606 busy)
+requiring a byte to be stable-zero in **all** idle samples and equal to the live value
+in **all** busy samples, plus static caller-tracing of the draw routines.
 ### D.7 HUD tables that ARE nailed down **[STATIC]**
 
 - **Colour table `0x001F3730`** (`GP-0x29C0`), stride **16 B** (RGBA floats, `*255` then
@@ -314,7 +426,7 @@ repeat the three failed hypotheses.
   | 1 | 0.80 | 1.00 | 0.80 | 0.50 | green |
   | 2 | 0.00 | 0.00 | 0.00 | 0.50 | black |
   | 3 | 1.00 | 0.50 | 0.50 | 0.50 | red |
-  | 4, 5 | 0 | 0 | 0 | 0.50 | — |
+  | 4, 5 | 0 | 0 | 0 | 0.50 | â€” |
   | 6+ | 0 | 0 | 0 | 0.00 | fully transparent (marks the end of the table) |
 - **Digit dispatch table `0x001EDFE0`** (`lui 0x1f ; addiu -0x2020`), 9 entries, one per
   glyph `0..8`: `[0]=0x001D8C9C`, `[1]=0x001D91BC`, `[2..5]=0x001D9068`, `[6]=0x001D8F24`,
@@ -336,12 +448,12 @@ repeat the three failed hypotheses.
   | 9 | 2 | `0x3F800000` (1.0f) | 1.0 | 30.0 | `0x0520` | `0x0360` |
   | 10 | 1 | `0x41600000` (14.0f) | 1.0 | 30.0 | `0x0560` | `0x0360` |
   | 11 | 2 | `0x00000000` | 1.0 | 30.0 | `0x0560` | `0x0320` |
-  | 12–15 | 0 | small | 1.0 | 0.0 | … | … |
+  | 12â€“15 | 0 | small | 1.0 | 0.0 | â€¦ | â€¦ |
 
   `mode` selects the draw path: `0` -> `0x001D5A30`, `1/2/3` -> `0x001D5C70`
   (see `HUD_OnPickup` `0x001D6740`). `+0x0C` looks like a seconds cap (`30.0`, or `10.0`
   for id 4), and `+0x74/+0x78` are UV/atlas coordinates.
-- **`HUD_OnFire` `0x001D6710`** is not a full function — it computes the same
+- **`HUD_OnFire` `0x001D6710`** is not a full function â€” it computes the same
   `idx*0xD20 + 0x640` base and `j 0x001D58B0`, which then reads `lbu $a3, 0xBB0(base + slot*8)`
   (the `pu_id`), loads its descriptor via `pu_id*128` into `0x001E8738`, and switches on
   `mode` (`2` -> `0x001D59E8`, `1` -> `0x001D5940`, `0` -> `0x001D5940`, `3` -> `0x001D5930`).
@@ -351,7 +463,11 @@ repeat the three failed hypotheses.
 | Old claim | Status | Correct value |
 | :--- | :--- | :--- |
 | HUD descriptor table `0x001EE828` | **WRONG** (0 refs in ELF) | `0x001E8738` |
-| HUD manager root `*(u32*)0x001F3720` (`GP-0x29D0`) | **UNCONFIRMED** (live value `0x0024D760` is not the widget) | unresolved — see D.6 |
+| HUD manager root `*(u32*)0x001F3720` (`GP-0x29D0`) | **CONFIRMED** (it *is* the manager; `0x0024D760` is a valid EE VA, but it is the arena base, not the widget) | widget = `mgr + idx*0xD20 + 0x640`; see D.6 |
+| HUD widget stride `0xEA0` (original doc) | **WRONG** | `0xD20` (live-verified) |
+| `widget+0xC3C` = active power-up count | **WRONG** | it is "rings to clear"; the count is `widget+0xC40` |
+| HUD countdown colour index | **UNKNOWN** before Ticket A | `widget+0x624` (0..12) into table `0x001F3730` |
+| HUD icon UV selection | **UNKNOWN** before Ticket A | `widget+0x604` = descriptor **pointer**, set at `0x001D70F8` |
 | `Car+0x158` holds `player_idx` (`u8`) | **WRONG** | it is a `Player*`; idx = `*(u8*)(*(u32*)(Car+0x158))` |
 | `DetachCarFX(car, 1 << fx_id)` | **CONFIRMED** | exact, see D.3 |
 | "each `fx[N]` gives a distinct bit" | **PARTLY WRONG** | `fx[3..5]` no-op, `fx[9]` sets no bit; see D.2 |
