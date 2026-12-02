@@ -15,7 +15,7 @@ if ($Vanilla) {
     $Label = 'Vanilla Master (SLES-50120)'
 } else {
     $TargetBin = Join-Path $Root 'dist\rumble_mod_test.bin'
-    $Label = 'Rumble Racing Mod v0.2.0 (SLES-50120)'
+    $Label = 'Rumble Racing Mod v0.3.0 (SLES-50120)'
 
     $NeedsBuild = $Rebuild -or (-not (Test-Path $TargetBin))
     if ($NeedsBuild) {
@@ -43,7 +43,8 @@ $ArgList = @($BootFlag)
 if ($Fullscreen) {
     $ArgList += '-fullscreen'
 }
-$ArgList += $TargetBin
+$QuotedBin = "`"$TargetBin`""
+$ArgList += $QuotedBin
 
 Write-Host "Target : $Label"
 Write-Host "PCSX2  : $Pcsx2Path"
@@ -57,9 +58,9 @@ if ($DryRun) {
 Start-Process -FilePath $Pcsx2Path -ArgumentList $ArgList | Out-Null
 
 Write-Host ""
-Write-Host "PCSX2 sudah dibuka! Yang aktif di Mod v0.2.0:"
-Write-Host "  1. Total Unlock: Semua 15 trek (termasuk Elite Cup -> The Gauntlet) & 36 mobil langsung terbuka!"
-Write-Host "  2. The Gauntlet Cyber Storm Chaos: Suasana Midnight Neon + 76 slalom gate, corridor prop, & power-up surge"
-Write-Host "  3. Nightmare AI: Pilih difficulty No Mercy untuk tantangan >100% melawan Vortex/Interceptor"
-Write-Host "  4. Built-in P1 AI Auto-Drive: Mobilmu otomatis melaju & ber-stunt mengikuti AI (ubah di mods/gameplay.yaml)"
-Write-Host "  5. Cat baru Rookie Class A: Widow Maker (biru neon), The Banger (hitam-emas), Gamecus (oranye sunset)."
+Write-Host "PCSX2 sudah dibuka! Yang aktif di Mod v0.3.0:"
+Write-Host "  1. Fast Boot & Total Unlock: Langsung masuk menu/balapan, semua 16 trek & 36 mobil terbuka!"
+Write-Host "  2. Track Baru ke-16 (Midnight Touge Drift / DA4.TRK) + The Gauntlet Cyber Storm Chaos (DA2.TRK)"
+Write-Host "  3. 5 Power-Up Kustom: Slipstream Grapple, Gravity Slam, Stunt Overclock, Turbo Leech, Phase Ghost"
+Write-Host "  4. Rintangan Solid (16 buah) + Nightmare AI (No Mercy) + Built-in P1 AI Auto-Drive (ubah di mods/gameplay.yaml)"
+Write-Host "  5. Livery baru Rookie Class A: Widow Maker (biru neon), The Banger (hitam-emas), Gamecus (oranye sunset)."
