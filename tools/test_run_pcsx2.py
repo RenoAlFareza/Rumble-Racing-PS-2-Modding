@@ -53,6 +53,8 @@ VADDR_LANG_SELECT = 0x00168520
 VADDR_LANG_WAIT = 0x001686D4
 VADDR_INTRO_FMV_BRANCH = 0x001654D0
 VADDR_STATE100_CALL = 0x001847FC
+# v0.4 Ticket B: native HUD countdown sync (see docs/HANDOFF_TECHNICAL.md 5.D.6)
+VADDR_HUD_SYNC_CAVE = 0x001109A0
 
 # Live runtime globals / FE / slot addresses ($gp = 0x001f60f0)
 VADDR_GP_SLOTS = 0x001F6A10       # 2336($gp): [count, pad, car_id, class, ..., flags(+7)], stride 8
@@ -299,27 +301,59 @@ def _read_race_telemetry(live: live_mem.Live, ee_base: int) -> dict:
 
 
 def _find_pcsx2_windows(pid: int) -> list[int]:
-    """Return top-level + child HWNDs belonging to `pid` starting with the main Rumble display window."""
-    tops: list[tuple[int, str, int, int]] = []
+    """Return top-level + child HWNDs belonging to `pid`, main Rumble display first.
+
+    Robustness notes (v0.4 Ticket B): PCSX2 may be minimised or lose focus between the
+    race milestones, and a minimised window reports zero size. Filtering on
+    `IsWindowVisible` plus a size gate made F8 capture fail with
+    "no PCSX2 window found" on ~half the milestones. So: collect every top-level window
+    of the pid, restore minimised ones first, and rank by title then area - never
+    discard a window purely because it is currently hidden/small.
+    """
+    SW_RESTORE = 9
+
+    tops: list[tuple[int, str, int, int, bool, bool]] = []
 
     def enum_top(hwnd, _):
         w_pid = wt.DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(w_pid))
-        if w_pid.value == pid and user32.IsWindowVisible(hwnd):
-            buf = ctypes.create_unicode_buffer(256)
-            user32.GetWindowTextW(hwnd, buf, 256)
-            r = wt.RECT()
-            user32.GetWindowRect(hwnd, ctypes.byref(r))
-            w, h = r.right - r.left, r.bottom - r.top
-            if w > 200 and h > 200:
-                tops.append((hwnd, buf.value, w, h))
+        if w_pid.value != pid:
+            return True
+        buf = ctypes.create_unicode_buffer(256)
+        user32.GetWindowTextW(hwnd, buf, 256)
+        if not buf.value:
+            return True          # skip message-only / unnamed helper windows
+        visible = bool(user32.IsWindowVisible(hwnd))
+        iconic = bool(user32.IsIconic(hwnd))
+        r = wt.RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(r))
+        tops.append((hwnd, buf.value, r.right - r.left, r.bottom - r.top, visible, iconic))
         return True
 
     user32.EnumWindows(WNDENUMPROC(enum_top), 0)
-    tops.sort(key=lambda item: (0 if "Rumble" in item[1] else 1, -(item[2] * item[3])))
+
+    # Un-minimise anything that is iconic so GetWindowRect/PrintWindow work again.
+    restored: set[int] = set()
+    for hwnd, _, _, _, _, iconic in tops:
+        if iconic:
+            user32.ShowWindow(hwnd, SW_RESTORE)
+            restored.add(hwnd)
+    if restored:
+        time.sleep(0.35)
+
+    # Re-query rects after restore, then rank: title match first, then visible, then area.
+    ranked: list[tuple[int, str, int, int, bool]] = []
+    for hwnd, title, _, _, _, _ in tops:
+        r = wt.RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(r))
+        ranked.append((hwnd, title, r.right - r.left, r.bottom - r.top,
+                       bool(user32.IsWindowVisible(hwnd))))
+    ranked.sort(key=lambda it: (0 if "Rumble" in it[1] else 1,
+                                0 if it[4] else 1,
+                                -(it[2] * it[3])))
 
     hwnds: list[int] = []
-    for top_hwnd, _, _, _ in tops:
+    for top_hwnd, _, _, _, _ in ranked:
         hwnds.append(top_hwnd)
         children: list[int] = []
 

@@ -472,3 +472,90 @@ in **all** busy samples, plus static caller-tracing of the draw routines.
 | `DetachCarFX(car, 1 << fx_id)` | **CONFIRMED** | exact, see D.3 |
 | "each `fx[N]` gives a distinct bit" | **PARTLY WRONG** | `fx[3..5]` no-op, `fx[9]` sets no bit; see D.2 |
 | ELF mapping `file_offset = 0x100 + (vaddr - 0x00100000)` | **CONFIRMED for the loadable image** | PT_LOAD: `va 0x00100000 filesz 0xF3800 off 0x100` and `va 0x0024F800 filesz 0x10 off 0xF3900`. The formula only breaks above `0x0024F800`; **never use it there.** |
+
+---
+
+## 5.E Ticket B Results — Native HUD Countdown Sync (`0x001109A0` cave, trampoline design)
+
+Goal: make custom power-ups (`IDs 1..5`) drive the retail top-right countdown digit and
+12-bead ring.
+
+### E.1 Architecture: push a proxy entry, let retail do the teardown
+
+`AddActivePowerUp` (`0x001805E0`) already appends `(pu_id, duration_ticks)` to
+`Car+0x138/+0x13C`, sets `Car+0x120 |= 1 << id` and calls `AttachCarFX`. Retail expiry
+calls `DetachCarFX` + `HUD_OnActiveExpire`. So if a custom power-up also pushes an entry
+into that array, the HUD countdown appears **and tears itself down**, with no manual
+cleanup and no sticky-FX risk.
+
+Duration conversion: `duration_frames * 20` ticks (`1200 ticks/s ÷ 60 fps`).
+
+### E.2 Why a trampoline (cave budget)
+
+| Cave | Total | Used before v0.4 | Free |
+| :--- | ---: | ---: | ---: |
+| `PU_Activate` | 424 B | 420 B | **4 B** |
+| `PU_Activate_Ext` | 236 B | 212 B | **24 B** |
+| `PU_Frame_Tick` | 504 B | 504 B | **0 B** |
+| `PU_Fire_Hook` | 528 B | 528 B | **0 B** |
+
+None can host the sync code. `0x001109A0..0x00110AE0` was documented as "320 B free" —
+it is **not zero padding**: it holds real R5900 retail code (first word `0x27BDFF90`),
+but it has **0 incoming `jal` and 0 pointer literals**, so it is unreachable dead code,
+exactly like every v0.3 cave. Guarded with
+`_expect_u32(elf, 0x001109A0, 0x27BDFF90, ...)`.
+
+Cave layout (220 B used of 320 B):
+
+| Offset | Function | Size |
+| :--- | :--- | ---: |
+| `+0x00` | `HUD_Sync_Add` — leaf, pushes the proxy native entry | 84 B |
+| `+0x54` | shared activate shim — calls `$t9`, then `HUD_Sync_Add` | 120 B |
+| `+0xCC` | prefix for `V_PU_ACTIVATE` (`lui/ori $t9` ; `j shim`) | 16 B |
+| `+0xDC` | prefix for `V_PU_ACTIVATE_EXT` | 16 B |
+
+The two `jal PU_Activate*` sites live **inside our own `PU_Fire_Hook` cave**, so
+`_build_pu_fire_hook(activate_target, activate_ext_target)` was parameterised and now
+targets the prefixes.
+
+### E.3 Guard behaviour (important)
+
+`HUD_Sync_Add` refuses cars whose `Car+0x0C6 != 1` and cars already holding
+8 native entries. **However**, a live capture showed a proxy entry landing on a car whose
+`Car+0x0C6` read `7` (the AI/bot vehicle type) at the sampled instant. That means
+`Car+0x0C6` is **not a stable "is player" flag for every car every frame** — the
+powered car's type byte can transiently differ. Consequences:
+
+- The entry did land and count down correctly (`ids=[6, 2]`, ~1200 ticks/s), so the
+  mechanism works.
+- The player-only guard is therefore **weaker than assumed**. Before Ticket D/C rely on
+  it, replace it with the stable test `Car == *(u32*)0x001F6B40` (the P1 car pointer) or
+  drive it from `player_idx < 4`.
+
+### E.4 Verified live
+
+- Native array receives custom entries: `ids=[6, 2]`, `n=2`, ticks counting down
+  (`9744 → 9576 → ...`), observed on 315 samples in one run.
+- Tick rate measures as alternating `1440/s` and `960/s` across 50 ms samples, i.e.
+  exactly **1200/s** on average (sampling alias, not a bug).
+- `widget+0xC40` mirrors `Car+0x136` in **1800/1879** retail samples, confirming the
+  HUD really reads this array — so a proxy entry does reach the widget.
+
+### E.5 Open items for Ticket C/D
+
+1. Replace the `Car+0x0C6 == 1` guard with an identity check against the P1 car pointer
+   (see E.3).
+2. `widget+0x610` (HUD mode) read `0` in every captured frame, and `widget+0x624`
+   (colour index) held a stale float — the countdown *renderer* path
+   (`0x001D7718`, which drives `+0x624` and `+0x610`) was **not observed engaging** for a
+   custom id. Ticket C must confirm whether the digit appears for custom entries; if not,
+   the missing link is the `HUD_OnFire` (`0x001D6710`) notification, which reads the
+   **held-slot** array (`widget+0xBB0`), not the active array.
+
+### E.6 Tooling fix shipped with Ticket B
+
+`_find_pcsx2_windows()` used to filter on `IsWindowVisible` plus a `>200x200` size gate.
+PCSX2 loses focus/minimises between race milestones, so ~half the F8 captures failed
+with `no PCSX2 window found`. It now enumerates every top-level window of the pid,
+restores iconic ones with `SW_RESTORE`, and ranks by title → visibility → area. Result:
+**8/8 captures succeeded** in the verification run (previously 4 failures per run).

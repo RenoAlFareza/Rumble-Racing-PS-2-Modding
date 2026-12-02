@@ -81,6 +81,31 @@ V_QUEUE_COLLIDE_CALL_2 = 0x0016D674
 V_TOUGE_DRIFT_TICK = 0x0010E190
 V_TOUGE_DRIFT_END = 0x0010E26C
 
+# --- v0.4 Ticket B: native HUD countdown sync ---------------------------------
+# Free dead cave immediately before V_V03_DATA_STUB (verified: 0 incoming jal,
+# 0 pointer literals). Byte 0 of the cave is retail prologue 0x27BDFF90, so it is
+# guarded with _expect_u32 like every other v0.3 cave.
+V_HUD_SYNC_CAVE = 0x001109A0
+V_HUD_SYNC_CAVE_END = 0x00110AE0
+V_HUD_SYNC_GUARD = 0x27BDFF90
+# Sub-function layout inside the cave. V_HUD_SYNC_ADD sits at the cave base (fixed, so
+# the shims can emit its jal target); the two shims are placed after it at build time.
+V_HUD_SYNC_ADD = V_HUD_SYNC_CAVE
+V_HUD_SYNC_ADD_SIZE_HINT = 84               # bytes, re-checked in apply_gameplay
+# HUD event entry points (see docs/HANDOFF_TECHNICAL.md section 5)
+V_HUD_ON_FIRE_FN = 0x001D6710
+V_HUD_ON_ACTIVE_EXPIRE_FN = 0x001D6580
+# Car struct fields used by the sync
+CAR_OFF_ACTIVE_MASK = 0x120
+CAR_OFF_ACTIVE_COUNT = 0x136
+CAR_OFF_ACTIVE_IDS = 0x138          # s8, stride 8
+CAR_OFF_ACTIVE_TICKS = 0x13C         # i32, stride 8
+CAR_OFF_PLAYER_PTR = 0x158
+CAR_OFF_VEHICLE_TYPE = 0x0C6
+CAR_MAX_ACTIVE = 8
+CAR_PU_STATE_OFF = 0x80             # CarPuState array base inside V03_PU_Data
+PU_TICKS_PER_FRAME = 20             # 1200 engine ticks per second / 60 fps
+
 V_LANG_SELECT_WAIT = 0x00168520
 V_LANG_SEL_WAIT = 0x001686D4
 V_INTRO_FMV_BRANCH = 0x001654D0
@@ -192,6 +217,11 @@ def _mips_jal(target: int) -> int:
 
 def _mips_jr(rs: int) -> int:
     return (rs << 21) | 0x08
+
+
+def _mips_jalr(rs: int) -> int:
+    """jalr $ra, $rs  (rd = 31). Used by the shared v0.4 trampoline."""
+    return (rs << 21) | (31 << 11) | 0x09
 
 
 def _mips_sll(rd: int, rt: int, sa: int) -> int:
@@ -765,8 +795,17 @@ def _build_pu_activate() -> list[int]:
     return words
 
 
-def _build_pu_fire_hook() -> list[int]:
-    """Build FirePowerUp intercept for position-weighted custom power-up selection."""
+def _build_pu_fire_hook(activate_target: int | None = None,
+                        activate_ext_target: int | None = None) -> list[int]:
+    """Build FirePowerUp intercept for position-weighted custom power-up selection.
+
+    `activate_target` / `activate_ext_target` allow the v0.4 HUD-sync trampolines to be
+    used instead of the raw v0.3 caves; when omitted the original addresses are used.
+    """
+    if activate_target is None:
+        activate_target = V_PU_ACTIVATE
+    if activate_ext_target is None:
+        activate_ext_target = V_PU_ACTIVATE_EXT
     words: list[int] = []
     labels: dict[str, int] = {}
     fixups: list[tuple[int, str, str, int, int]] = []
@@ -919,14 +958,14 @@ def _build_pu_fire_hook() -> list[int]:
     emit(_mips_addu(4, 16, 0))
     emit(_mips_addu(5, 21, 0))
     emit(_mips_addu(6, 18, 0))
-    emit(_mips_jal(V_PU_ACTIVATE))
+    emit(_mips_jal(activate_target))
     emit(_mips_addu(7, 20, 0))
     branch("beq", 0, 0, "epilogue")
     emit(0)
     labels["act_ext"] = len(words)
     emit(_mips_addu(5, 21, 0))
     emit(_mips_addu(6, 18, 0))
-    emit(_mips_jal(V_PU_ACTIVATE_EXT))
+    emit(_mips_jal(activate_ext_target))
     emit(_mips_addu(7, 20, 0))
     branch("beq", 0, 0, "epilogue")
     emit(0)
@@ -1423,6 +1462,172 @@ def _build_pu_activate_ext() -> list[int]:
         raise ValueError(
             f"PU_Activate_Ext ({len(words) * 4} B) overflows 0x{V_PU_ACTIVATE_EXT_END:08x}"
         )
+    return words
+
+
+def _build_hud_sync_add() -> list[int]:
+    """Push a proxy entry into the Car's NATIVE active power-up list.
+
+    V_HUD_SYNC_ADD(Car* $a0, pu_id $a1, duration_ticks $a2)
+
+    Why this shape
+    --------------
+    Retail `AddActivePowerUp` (0x001805E0) appends `(pu_id, duration_ticks)` to
+    `Car+0x138/+0x13C`, sets `Car+0x120 |= 1 << id` and calls `AttachCarFX`. Retail
+    expiry then calls `DetachCarFX` and `HUD_OnActiveExpire` for us. So pushing a proxy
+    entry makes the top-right countdown ring/digit appear AND tear itself down with no
+    manual cleanup - the v0.3 sticky-FX class of bug cannot occur.
+
+    We write the four fields directly instead of calling AddActivePowerUp: that routine
+    expects a full caller frame and returns the duration in $v0, and we do not need its
+    SFX/FX side effects (v0.3 already handles those).
+
+    Guards
+    ------
+    * `Car+0x0C6 == 1` (player car only) - AI cars must never get HUD state.
+    * `Car+0x136 < 8` - never overflow the fixed 8-entry array.
+
+    Leaf function: clobbers $t0..$t5, $v0, $v1 only; no stack use.
+    """
+    words: list[int] = []
+    labels: dict[str, int] = {}
+    fixups: list[tuple[int, str, str, int, int]] = []
+
+    def emit(w: int) -> int:
+        idx = len(words)
+        words.append(w)
+        return idx
+
+    def branch(op_kind: str, rs: int, rt: int, target: str) -> None:
+        idx = emit(0)
+        fixups.append((idx, op_kind, target, rs, rt))
+
+    # --- guard 1: player car only (Car+0x0C6 == 1)
+    emit(_mips_lbu(2, CAR_OFF_VEHICLE_TYPE, 4))
+    emit(_mips_addiu(3, 0, 1))
+    branch("bne", 2, 3, "done")
+    emit(0)
+
+    # --- guard 2: free slot available (Car+0x136 < 8)
+    emit(_mips_lbu(2, CAR_OFF_ACTIVE_COUNT, 4))
+    emit(_mips_slti(8, 2, CAR_MAX_ACTIVE))
+    branch("beq", 8, 0, "done")
+    emit(0)
+
+    # --- entry base = Car + count*8 ; ids[count] = pu_id ; ticks[count] = duration
+    emit(_mips_sll(9, 2, 3))                     # $9 = count * 8
+    emit(_mips_addu(9, 9, 4))                    # $9 = Car + count*8
+    emit(_mips_sb(5, CAR_OFF_ACTIVE_IDS, 9))
+    emit(_mips_sw(6, CAR_OFF_ACTIVE_TICKS, 9))
+
+    # --- Car+0x136 = count + 1
+    emit(_mips_addiu(2, 2, 1))
+    emit(_mips_sb(2, CAR_OFF_ACTIVE_COUNT, 4))
+
+    # --- Car+0x120 |= (1 << pu_id)
+    emit(_mips_addiu(3, 0, 1))
+    emit(_mips_sllv(3, 3, 5))
+    emit(_mips_lw(8, CAR_OFF_ACTIVE_MASK, 4))
+    emit(_mips_or(8, 8, 3))
+    emit(_mips_sw(8, CAR_OFF_ACTIVE_MASK, 4))
+
+    labels["done"] = len(words)
+    emit(_mips_jr(31))
+    emit(0)
+
+    for idx, op_kind, target, rs, rt in fixups:
+        off = labels[target] - (idx + 1)
+        words[idx] = _mips_beq(rs, rt, off) if op_kind == "beq" else _mips_bne(rs, rt, off)
+
+    if V_HUD_SYNC_CAVE + len(words) * 4 > V_HUD_SYNC_CAVE_END:
+        raise ValueError(
+            f"HUD_Sync_Add ({len(words) * 4} B) overflows 0x{V_HUD_SYNC_CAVE_END:08x}"
+        )
+    return words
+
+
+def _build_pu_activate_shim() -> list[int]:
+    """Shared trampoline for V_PU_ACTIVATE and V_PU_ACTIVATE_EXT.
+
+    BUG-COMPATIBLE ENTRY: the caller jumps here with the original v0.3 arguments
+    (Car* $a0, car_idx $a1, custom_id $a2, data_base $a3). The real routine to call is
+    passed in $t9 by the thin per-target prefix, so one shim body serves both.
+
+    Steps:
+      1. call the real v0.3 activation (sets CarPuState.active_id + duration_frames,
+         plays SFX, applies the immediate physics side effects);
+      2. read back CarPuState.active_id / .timer_frames;
+      3. push one proxy entry into the Car's native active list so the retail top-right
+         HUD countdown appears with the same duration.
+
+    Because the proxy duration comes from the very same timer_frames the custom effect
+    uses, both run out together and retail expiry performs DetachCarFX +
+    HUD_OnActiveExpire - no manual teardown, no sticky FX.
+
+    Trampoline rather than an in-place edit because the v0.3 caves are full
+    (4 B / 24 B free) while the new dead cave has 320 B.
+    """
+    words: list[int] = []
+    labels: dict[str, int] = {}
+    fixups: list[tuple[int, str, str, int, int]] = []
+
+    def emit(w: int) -> int:
+        idx = len(words)
+        words.append(w)
+        return idx
+
+    def branch(op_kind: str, rs: int, rt: int, target: str) -> None:
+        idx = emit(0)
+        fixups.append((idx, op_kind, target, rs, rt))
+
+    # Prologue: save $ra, $s0..$s2 (64 B frame, 16-byte aligned)
+    emit(_mips_addiu(29, 29, -64))
+    emit(_mips_sq(31, 0x30, 29))
+    emit(_mips_sq(18, 0x20, 29))
+    emit(_mips_sq(17, 0x10, 29))
+    emit(_mips_sq(16, 0x00, 29))
+
+    emit(_mips_addu(16, 4, 0))     # $s0 = Car*
+    emit(_mips_addu(17, 5, 0))     # $s1 = car_idx
+    emit(_mips_addu(18, 7, 0))     # $s2 = data_base
+
+    # --- 1. run the real activation ($t9 = target address, set by the prefix)
+    emit(_mips_jalr(25))
+    emit(0)                        # delay slot
+
+    # --- 2. $t0 = CarPuState* = data_base + car_idx*0x20 + 0x80
+    emit(_mips_sll(9, 17, 5))      # $9 = car_idx * 0x20
+    emit(_mips_addu(9, 9, 18))     # $9 += data_base
+    emit(_mips_addiu(9, 9, CAR_PU_STATE_OFF))  # $9 += 0x80
+
+    # --- 3. skip if the activation did not take (active_id == 0 or no duration)
+    emit(_mips_lw(5, 0x00, 9))     # $5 = active_id (1..5)
+    branch("beq", 5, 0, "done")
+    emit(_mips_lw(6, 0x04, 9))     # $6 = duration_frames
+    branch("beq", 6, 0, "done")
+    emit(0)
+
+    # --- 4. duration_ticks = duration_frames * 20   (1200 ticks/s / 60 fps)
+    emit(_mips_sll(2, 6, 4))       # $2 = frames * 16
+    emit(_mips_sll(8, 6, 2))       # $8 = frames * 4
+    emit(_mips_addu(6, 2, 8))      # $6 = frames * 20
+
+    # --- 5. HUD_Sync_Add(Car*, pu_id, duration_ticks)
+    emit(_mips_addu(4, 16, 0))     # $4 = Car*
+    emit(_mips_jal(V_HUD_SYNC_ADD))
+    emit(0)                        # delay slot
+
+    labels["done"] = len(words)
+    emit(_mips_lq(31, 0x30, 29))
+    emit(_mips_lq(18, 0x20, 29))
+    emit(_mips_lq(17, 0x10, 29))
+    emit(_mips_lq(16, 0x00, 29))
+    emit(_mips_jr(31))
+    emit(_mips_addiu(29, 29, 64))
+
+    for idx, op_kind, target, rs, rt in fixups:
+        off = labels[target] - (idx + 1)
+        words[idx] = _mips_beq(rs, rt, off) if op_kind == "beq" else _mips_bne(rs, rt, off)
     return words
 
 
@@ -2452,7 +2657,52 @@ def apply_gameplay(
         for idx_w, word in enumerate(activate_ext_words):
             _write_u32(elf, V_PU_ACTIVATE_EXT + idx_w * 4, word)
 
-        fire_words = _build_pu_fire_hook()
+        # --- v0.4 Ticket B: native HUD countdown sync -----------------------------
+        # Lay the cave out explicitly so every sub-function address is known up front:
+        #   base + 0x00 : HUD_Sync_Add        (leaf, pushes a proxy native entry)
+        #   base + 0x54 : shared activate shim (calls $t9, then HUD_Sync_Add)
+        #   base + 0xCC : prefix for V_PU_ACTIVATE      (lui/ori $t9 ; j shim)
+        #   base + 0xD4 : prefix for V_PU_ACTIVATE_EXT  (lui/ori $t9 ; j shim)
+        _expect_u32(elf, V_HUD_SYNC_CAVE, V_HUD_SYNC_GUARD, "v0.4 HUD sync cave guard")
+
+        hud_add_words = _build_hud_sync_add()
+        hud_shim_words = _build_pu_activate_shim()
+
+        hud_add_va = V_HUD_SYNC_CAVE
+        shim_va = hud_add_va + len(hud_add_words) * 4
+        prefix_a_va = shim_va + len(hud_shim_words) * 4
+        prefix_size = 16                         # lui, ori, j, nop
+        prefix_e_va = prefix_a_va + prefix_size
+        hud_end_va = prefix_e_va + prefix_size
+        if hud_end_va > V_HUD_SYNC_CAVE_END:
+            raise ValueError(
+                f"v0.4 HUD sync cave ({hud_end_va - V_HUD_SYNC_CAVE} B) overflows "
+                f"0x{V_HUD_SYNC_CAVE_END:08X}"
+            )
+
+        def _hud_prefix(target_fn: int) -> list[int]:
+            """lui/ori $t9, <real routine> ; j shim ; nop  -- enters the shared shim."""
+            hi = (target_fn >> 16) & 0xFFFF
+            lo = target_fn & 0xFFFF
+            return [
+                _mips_lui(25, hi),
+                _mips_ori(25, 25, lo),
+                (0x02 << 26) | ((shim_va >> 2) & 0x03FFFFFF),  # j shim
+                0x00000000,                                     # nop (delay)
+            ]
+
+        for idx_w, word in enumerate(hud_add_words):
+            _write_u32(elf, hud_add_va + idx_w * 4, word)
+        for idx_w, word in enumerate(hud_shim_words):
+            _write_u32(elf, shim_va + idx_w * 4, word)
+        for idx_w, word in enumerate(_hud_prefix(V_PU_ACTIVATE)):
+            _write_u32(elf, prefix_a_va + idx_w * 4, word)
+        for idx_w, word in enumerate(_hud_prefix(V_PU_ACTIVATE_EXT)):
+            _write_u32(elf, prefix_e_va + idx_w * 4, word)
+
+        # The two `jal PU_Activate*` live inside our own PU_Fire_Hook cave, so the hook
+        # builder must target the trampolines instead. Rebuild it with those addresses.
+        fire_words = _build_pu_fire_hook(prefix_a_va, prefix_e_va)
         for idx_w, word in enumerate(fire_words):
             _write_u32(elf, V_PU_FIRE_HOOK + idx_w * 4, word)
         _write_u32(elf, V_FIRE_POWERUP_CALL, _mips_jal(V_PU_FIRE_HOOK))
@@ -2513,3 +2763,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
