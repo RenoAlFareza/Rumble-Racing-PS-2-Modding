@@ -159,11 +159,200 @@ The top-right HUD widget (12 rotating silver/blue beads + center icon + white co
   - `0x001D7060`: Computes GS texture UVs / sprite lookup for the center icon.
 - **Countdown Digit & Color Draw (`0x001D8C40..0x001D9000`):**
   - Draws drop-shadow text (`jal 0x0012B410`) + colored digit using float RGBA table at **`-0x29C0($gp)`** (`0x001F3730`), with tick-to-second division via `0x001D5D44` / `0x001D5F74`.
-- **HUD Visual Descriptor Table @ `0x001EE828` (`128 B` x `11+` retail IDs):**
-  - Contains `mode`, UV/tex coords (`w2/w3`), and per-ID rendering parameters (`+64..+127`).
+- **HUD Visual Descriptor Table — CORRECTED IN TICKET A:** `0x001EE828` is **wrong** (0 literal u32 references in the whole ELF). The real table is **`0x001E8738`** (`lui 0x1f ; addiu -0x78c8`), `128 B` stride, `mode` at `+0x00`. Full dump in §5.D.
 
 ### C. Car 3D Visual FX (`AttachCarFX` `0x00146440` & `DetachCarFX` `0x00146950`)
 Jump table @ **`0x001EB3A0`** (`fx[0..10]`):
 - `fx[0]` (`0x0014679C`), `fx[1]` (`0x001468E8`: `CarPhys+0x9F4 |= 8`, glowing aura/trail + `0x00146240`), `fx[2]` (`0x00146530`: `CarPhys+0x9F4 |= 0x80` + wheel/chassis glow `0x135e40`), `fx[3..5]` (`0x0014692C` noop), `fx[6]` (`0x001466E0`), `fx[7]` (`0x001465F8`: wheel scale/effect `0x628 |= 1`, `0x3c = 1.0f`), `fx[8]` (`0x00146484`: allocates FX object `0x1cece0` -> `CarPhys+0xA34`, `CarPhys+0x9F4 |= 0x2000`), `fx[9]` (`0x0014683C`: particle emitter `0x1aab20`), `fx[10]` (`0x0014651C`: `CarPhys+0x9F4 |= 4`).
 - **CRITICAL STICKY-BIT BUG TO AVOID:** `AttachCarFX` sets persistent bits in `CarPhys+0x9F4` (and `+0xA34` / `+0x914` / `+0x1C` bit `0x10000`). In v0.3, `DetachCarFX` (`0x00146950`) was NOT called when custom power-up timers expired unless `Car+0x120 / 0x138 / 0x13C` managed them! In v0.4, ALWAYS pair custom `AttachCarFX` with `DetachCarFX($a0=car, $a1=1 << fx_id)` on expiry (`Timer -> 0`) or route through native active slots.
 - **Bonus Polish Item (`DA4` Track Name):** In FE, `DA4.TRK` displays `"Unknown"` because `DA4` was a leftover disc slot lacking a localized string entry. Trace references to `0x001EC5F8` (`"DA4.TRK"`) or FE track-name tables to display `"Midnight Touge"` if scope permits.
+
+---
+
+## 5.D Ticket A Results — Verified FX Bitmap Map, HUD Widget Offsets, and Doc Corrections
+
+Everything below was re-derived from `02_derived/raw/SLES_501.20` with Capstone
+(`CS_MODE_MIPS64 | CS_MODE_LITTLE_ENDIAN`, instruction-by-instruction) plus **read-only**
+live PCSX2 EE-RAM probes. Items marked **[LIVE]** were confirmed against a running race;
+items marked **[STATIC]** are disassembly-only; items marked **[UNVERIFIED]** are
+deliberately flagged rather than guessed.
+
+### D.1 `AttachCarFX` (`0x00146440`) — exact signature and FX bitmap
+
+```asm
+0x00146440  addiu   $sp, $sp, -0xd0
+0x00146458  sltiu   $at, $a1, 0xb        ; $a1 = fx_id, valid 0..10
+0x00146460  beqz    $at, 0x14692c        ; out of range -> jump to epilogue (no-op)
+0x00146464  ...delay...
+0x00146468  lui     $a0, 0x1f
+0x0014646C  addiu   $a0, $a0, -0x4c60    ; $a0 = 0x001EB3A0  (jump table base)
+0x00146470  sll     $v1, $a1, 2
+0x00146474  addu    $v1, $v1, $a0
+0x00146478  lw      $v1, ($v1)
+0x0014647C  jr      $v1                 ; dispatch
+0x00146480  nop     (delay slot)
+0x0014692c  <epilogue>  jr $ra ; addiu $sp, $sp, 0xd0
+```
+
+So the **only** FX-related argument is `$a1 = fx_id`. `$s3` holds the `Car*`
+(moved into `$s3` in the caller-save prologue at `0x00146464/0x00146474`, confirmed
+by `8E6300EC  lw $v1, 0xec($s3)` in every case body). There is no second mask argument.
+
+### D.2 FX bitmap truth table (`CarPhys+0x9F4`) — **[STATIC]**
+
+Derived directly from the `ori ... ,0x9f4` words in each jump-table case body:
+
+| fx_id | Entry | `CarPhys+0x9F4` effect | Other side effects |
+| ---: | :--- | :--- | :--- |
+| 0 | `0x0014679C` | `\|= 0x40` | per-submodel `+0x90/+0x94/+0x98/+0x9C` overrides on every `+0x960` submodel |
+| 1 | `0x001468E8` | `\|= 0x08` | `CarPhys+0x1C \|= 0x10000`; `jal 0x00146240` (aura, `f12=0.5, f13=0.0, f14=1.875`) |
+| 2 | `0x00146530` | `\|= 0x80` | `jal 0x00135E40` -> `CarPhys+0x914`; `CarPhys+0xB14 = 3.0f`; `+0x1C \|= 0x10000`; wheel glow |
+| 3, 4, 5 | `0x0014692C` | **no-op** | jump straight to epilogue |
+| 6 | `0x001466E0` | `\|= 0x20` | `CarPhys+0x9E0 = 1.0f`; `jal 0x001203A0` copying `0x001E3720` -> `CarPhys+0x974` |
+| 7 | `0x001465F8` | `\|= 0x10` | for each of 4 wheels at `+0x8F4`: `+0x628 \|= 1`, `+0x3C = 1.0f` |
+| 8 | `0x00146484` | `\|= 0x2000` | allocates FX object via `jal 0x001CECE0` -> `CarPhys+0xA34`; `CarPhys+0x1C \|= 0x10000` |
+| 9 | `0x0014683C` | **none** | `jal 0x001AAB20` particle emitter; `jal 0x00146240` with `f12=1.0, f13=0.0, f14=1.9375` |
+| 10 | `0x0014651C` | `\|= 0x04` | nothing else |
+
+**Key correction to the old planning table:** the spec's "distinct bitmask per power-up"
+premise is only partly usable. `fx[3..5]` are true no-ops, `fx[9]` sets **no bit at all**
+(pure particle emission), and `fx[0]`/`fx[6]`/`fx[10]` set `0x40`/`0x20`/`0x04`. Distinct
+per-power-up bits therefore exist for `fx[1,2,6,7,8,10]` only.
+
+### D.3 `DetachCarFX` (`0x00146950`) — exact mask table **[STATIC]**
+
+`DetachCarFX(Car* $a0, u32 mask $a1)`. `$s4 = $a1` (the mask). Each block is
+independently guarded by `andi $v1, $s4, <bit>; beqz`, i.e. **the mask is `1 << fx_id`,
+exactly mirroring the attach side**:
+
+| Mask bit | `CarPhys+0x9F4` clear | Pointer / auxiliary cleared |
+| --- | --- | --- |
+| `0x400` | `&= ~0x04` | — |
+| `0x002` | `&= ~0x08` | `CarPhys+0x1C &= ~0x10000` |
+| `0x004` | `&= ~0x80` | `CarPhys+0x914` freed (flag `0x2000`), then `+0x914 = 0`; submodel loops + `+0x78 &= ~8` |
+| `0x080` | `&= ~0x10` | per-wheel `+0x628 &= ~1`, `+0x3C = 0.5f` |
+| `0x040` | `&= ~0x20` | `CarPhys+0x9E0 = 0`; `jal 0x001203A0` restoring `0x001E4420` |
+| `0x001` | `&= ~0x40` | per-submodel `+0x90` reset |
+| `0x100` | `&= ~0x2000` | `CarPhys+0x1C &= ~0x10000`; `jal 0x001CF150` frees the FX object; `+0xA34 = 0` |
+
+**Round-trip rules (use these verbatim in v0.4):**
+
+- `fx[1]` -> attach `1<<1` (`=0x002`), detach `0x002` ✔
+- `fx[2]` -> attach `1<<2` (`=0x004`), detach `0x004` ✔
+- `fx[7]` -> attach `1<<7` (`=0x080`), detach `0x080` ✔
+- `fx[8]` -> attach `1<<8` (`=0x100`), detach `0x100` ✔
+- `fx[6]` -> attach `1<<6` (`=0x040`), detach `0x040` ✔
+- `fx[10]` -> attach `1<<10` (`=0x400`), detach `0x400` ✔
+- `fx[0]` -> attach `1<<0` (`=0x001`), detach `0x001` ✔
+- `fx[9]` -> **cannot be detached by bit** — it never sets one; it only emits particles.
+  Do **not** call `DetachCarFX(car, 1<<9)` expecting cleanup (`0x200` is not a case).
+
+### D.4 `AttachCarFX` / `DetachCarFX` — the only three call sites in the whole ELF **[STATIC]**
+
+`jal` encodings scanned file-wide (no function-pointer table references exist):
+
+| Site | Call | Meaning |
+| --- | --- | --- |
+| `0x0017FE9C` | `jal 0x00146440` / delay `addiu $a1,$zero,9` | `CarPowerUpTick` FX path; hardcoded `fx_id = 9` |
+| `0x00180A30` | `jal 0x00146440` / delay `sll $v0,$s0,3` then `addu $v0,$v0,$s4` | `AddActivePowerUp`; **the id comes from the frame the caller just pushed** |
+| `0x0018055C` | `jal 0x00146950` / delay `sw $v0,0x120($s5)` | expiry; mask built just above as the `1 << id` set being removed |
+
+This is the important structural result: **the retail engine already calls
+`AttachCarFX` from `AddActivePowerUp` and `DetachCarFX` from expiry, both keyed on the
+native active entry.** That is why Ticket B's "push a proxy entry into
+`Car+0x136/0x138/0x13C`" approach is the correct one — teardown becomes automatic and
+the sticky-bit class of bug disappears by construction, with **zero extra cave bytes**.
+
+### D.5 Confirmed live: the native active array and its tick rate **[LIVE]**
+
+`tools/live_mem.py` read-only sampling of `P1 Car*` during a real race:
+
+- `Car+0x136` (`n_active`) goes `0 -> 1 -> 0` and `Car+0x138[i*8]` carries the retail id
+  (observed ids `6` and `7`; ~`0x40`/`0x80` masks, matching `1 << id`).
+- `Car+0x13C[i*8]` decrements by **exactly 100 ticks per 83.3 ms**, i.e. **1200 ticks/s**
+  (measured median `~1200 ticks/s` over hundreds of paired samples). The handoff's
+  `1200 ticks = 1 s` is confirmed.
+- Durations observed: id 6 started at `28728` ticks (`~23.9 s`), id 7 at `~7152`.
+- Expiry is clean: `n_active` returns to `0`, `Car+0x120` returns to `0`,
+  `CarPhys+0x9F4` drops back to its resting value. **No sticky FX observed in retail.**
+
+`Car+0x158` is a **pointer** to a `Player*`; `Player+0x00` (`u8`) is `player_idx`.
+(Old notes read `Car+0x158` as the idx directly — it must be dereferenced once.)
+
+### D.6 HUD widget — **[UNVERIFIED] offsets; do not build on them yet**
+
+The HUD top-right widget is real and visible in `dist/race_shots/02c_powerup_action.png`
+(12-bead ring, colour arc and a white countdown digit `3`), but the exact RAM layout is
+**not yet pinned down** and older notes are inconsistent:
+
+- `0x001D6690` computes the per-player HUD base as `idx*0xD20` (`sll 4; subu; sll 3;
+  subu; sll 5` -> `idx*105*32 = idx*3360 = idx*0xD20`), then `+0x640`, and indexes
+  `+0xBB0 + slot*8` / `+0xC3C` / `+0xC46`. This is the **most trustworthy** derivation
+  because it appears at four independent retail sites (`0x001D6690`, `0x001D6710`,
+  `0x001D6740`, `0x001D67E0`, `0x001D6884`).
+- However a raw pointer read at `*(u32*)0x001F3720` returns `0x0024D760` **[LIVE]**, which
+  is **not** a valid EE address for this structure, so `0x001F3720` is **not** the HUD
+  manager root the old note claimed (`GP-0x29D0`). Live reads through it returned `0`
+  for the slot count on every one of 373 samples **[LIVE]**.
+- A 32 MB brute-force scan for `u32[A] == Car+0x136` with the slot-0 id at `A-0x8C`
+  produced only float-like false positives, i.e. the real widget does not sit at a
+  `+0xC3C`-shaped offset from a `+0x640` base.
+
+**Conclusion for Ticket A:** the FX half is done and safe to implement; the HUD-RAM half
+needs one more targeted pass — breakpoint/savestate the *draw* routine
+(`0x001D6F90` ring, `0x001D8C40` digit) and read the `$a0` widget pointer it is handed
+rather than trying to derive it from a global. Recorded here so the next agent does not
+repeat the three failed hypotheses.
+
+### D.7 HUD tables that ARE nailed down **[STATIC]**
+
+- **Colour table `0x001F3730`** (`GP-0x29C0`), stride **16 B** (RGBA floats, `*255` then
+  truncated to `u8` at `0x001D8D50..0x001D8DC4`), indexed by the byte at `widget+0xC46`:
+  | idx | R | G | B | A | Reads as |
+  | ---: | --- | --- | --- | --- | :--- |
+  | 0 | 0.95 | 0.95 | 0.95 | 0.50 | white / default |
+  | 1 | 0.80 | 1.00 | 0.80 | 0.50 | green |
+  | 2 | 0.00 | 0.00 | 0.00 | 0.50 | black |
+  | 3 | 1.00 | 0.50 | 0.50 | 0.50 | red |
+  | 4, 5 | 0 | 0 | 0 | 0.50 | — |
+  | 6+ | 0 | 0 | 0 | 0.00 | fully transparent (marks the end of the table) |
+- **Digit dispatch table `0x001EDFE0`** (`lui 0x1f ; addiu -0x2020`), 9 entries, one per
+  glyph `0..8`: `[0]=0x001D8C9C`, `[1]=0x001D91BC`, `[2..5]=0x001D9068`, `[6]=0x001D8F24`,
+  `[7]=0x001D9068`, `[8]=0x001D8DE0`. Each body draws font glyph `0x200 + digit` and
+  applies the tint from the colour table.
+- **Descriptor table `0x001E8738`** (`lui 0x1f ; addiu -0x78c8`), **128 B** stride, indexed
+  by `pu_id`, `mode` = `u8[+0]`:
+  | pu_id | mode | +0x04 (u32) | +0x08 (f) | +0x0C (f) | +0x74 | +0x78 |
+  | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+  | 0 | 2 | `0x00000000` | 1.0 | 30.0 | `0x0520` | `0x0300` |
+  | 1 | 1 | `0x41600000` (14.0f) | 1.0 | 30.0 | `0x0540` | `0x0300` |
+  | 2 | 2 | `0x00000000` | 1.0 | 30.0 | `0x0560` | `0x0300` |
+  | 3 | 2 | `0x00000000` | 1.0 | 30.0 | `0x0500` | `0x0320` |
+  | 4 | 2 | `0x00000000` | 1.0 | **10.0** | `0x0540` | `0x0320` |
+  | 5 | 2 | `0x00000000` | 1.0 | 30.0 | `0x0560` | `0x0320` |
+  | 6 | 1 | `0x41000000` (8.0f) | 1.0 | 30.0 | `0x0500` | `0x0340` |
+  | 7 | 2 | `0x00000000` | 1.0 | 30.0 | `0x0520` | `0x0340` |
+  | 8 | 1 | `0x41200000` (10.0f) | 1.0 | 30.0 | `0x0560` | `0x0340` |
+  | 9 | 2 | `0x3F800000` (1.0f) | 1.0 | 30.0 | `0x0520` | `0x0360` |
+  | 10 | 1 | `0x41600000` (14.0f) | 1.0 | 30.0 | `0x0560` | `0x0360` |
+  | 11 | 2 | `0x00000000` | 1.0 | 30.0 | `0x0560` | `0x0320` |
+  | 12–15 | 0 | small | 1.0 | 0.0 | … | … |
+
+  `mode` selects the draw path: `0` -> `0x001D5A30`, `1/2/3` -> `0x001D5C70`
+  (see `HUD_OnPickup` `0x001D6740`). `+0x0C` looks like a seconds cap (`30.0`, or `10.0`
+  for id 4), and `+0x74/+0x78` are UV/atlas coordinates.
+- **`HUD_OnFire` `0x001D6710`** is not a full function — it computes the same
+  `idx*0xD20 + 0x640` base and `j 0x001D58B0`, which then reads `lbu $a3, 0xBB0(base + slot*8)`
+  (the `pu_id`), loads its descriptor via `pu_id*128` into `0x001E8738`, and switches on
+  `mode` (`2` -> `0x001D59E8`, `1` -> `0x001D5940`, `0` -> `0x001D5940`, `3` -> `0x001D5930`).
+
+### D.8 Corrections to previously-documented addresses
+
+| Old claim | Status | Correct value |
+| :--- | :--- | :--- |
+| HUD descriptor table `0x001EE828` | **WRONG** (0 refs in ELF) | `0x001E8738` |
+| HUD manager root `*(u32*)0x001F3720` (`GP-0x29D0`) | **UNCONFIRMED** (live value `0x0024D760` is not the widget) | unresolved — see D.6 |
+| `Car+0x158` holds `player_idx` (`u8`) | **WRONG** | it is a `Player*`; idx = `*(u8*)(*(u32*)(Car+0x158))` |
+| `DetachCarFX(car, 1 << fx_id)` | **CONFIRMED** | exact, see D.3 |
+| "each `fx[N]` gives a distinct bit" | **PARTLY WRONG** | `fx[3..5]` no-op, `fx[9]` sets no bit; see D.2 |
+| ELF mapping `file_offset = 0x100 + (vaddr - 0x00100000)` | **CONFIRMED for the loadable image** | PT_LOAD: `va 0x00100000 filesz 0xF3800 off 0x100` and `va 0x0024F800 filesz 0x10 off 0xF3900`. The formula only breaks above `0x0024F800`; **never use it there.** |
