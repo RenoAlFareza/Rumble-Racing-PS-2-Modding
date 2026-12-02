@@ -1,0 +1,44 @@
+# Midnight Touge Drift (DA4.TRK / Surf and Turf base) Remix Configuration
+version: "0.3.0"
+enabled: true
+name: "Midnight Touge Drift"
+disc_path: "DATA/LOCDA/DA4.TRK"
+track_group: 7
+track_index: 1
+
+visual_theme:
+  mode: "midnight_touge"    # Midnight Obsidian-Violet canyon/sky + Crimson Red & Electric Purple accents
+  ambient_v_scale: 0.36     # Darkens coastal daytime environment into midnight Touge night
+  accent_v_boost: 1.25      # Pops high-saturation neons, barriers, signs, and markings
+
+terrain_sculpt:
+  enabled: true
+  safe_start_nodes: 14      # Keep start/finish straight flat for clean 6-car launch
+  influence_radius_m: 14.0  # Smooth cosine falloff width around drivable road centerline
+  bank_max_m: 0.08          # Subtle non-negative outer-edge camber banking (0..+0.08m, zero road clipping)
+  bank_scale: 0.04          # Lateral offset multiplier per radian of signed curvature
+  undulation_amp_m: 0.0     # Keep collision road flush with visible polygons
+  wave_period_nodes: 28     # Wavelength of wave profile
+
+chaos_zones:
+  pattern: "zonasi_berirama"
+  safe_start_nodes: 14      # Keep start/finish straight clear
+  max_segment_len_m: 35.0   # Skip discontinuity gaps
+  slalom_gates:
+    actor_type: 96
+    model_filters: ["BUMBRELLA.O3D", "RUMBRELLA.O3D"]  # 8 narrower solid chicane obstacles, keeping passing lanes clean
+    max_gates: 8
+    straights_only: true
+    lateral_offsets: [-3.5, 3.5]
+    y_offset: 0.10
+    solid_collision: true
+  corridor_props:
+    enabled: false            # Keep coastal streets clean of table/chair furniture clutter
+    actor_type: 2
+    lateral_offsets: [-5.2, 5.2]
+    y_offset: 0.10
+  powerup_surges:
+    enabled: false            # Preserve all 22 native BB1.TRK power-ups right on the racing line
+    actor_type: 8
+    cluster_offsets: [-2.4, 0.0, 2.4]
+    y_offset: 1.15

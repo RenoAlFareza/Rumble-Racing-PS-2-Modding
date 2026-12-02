@@ -27,12 +27,13 @@ import iso_tool  # noqa: E402
 import ps2_tex  # noqa: E402
 import track_remix  # noqa: E402
 
-MOD_VERSION = "0.2.0"
+MOD_VERSION = "0.3.0"
 DEFAULT_MASTER = os.path.join(_ROOT_DIR, "01_master", "Rumble Racing (Europe) (En,Fr,De).bin")
 DEFAULT_BALANCE = os.path.join(_ROOT_DIR, "mods", "cars", "balance.yaml")
 DEFAULT_LIVERIES = os.path.join(_ROOT_DIR, "mods", "cars", "liveries", "manifest.yaml")
 DEFAULT_GAMEPLAY = os.path.join(_ROOT_DIR, "mods", "gameplay.yaml")
 DEFAULT_TRACK_REMIX = os.path.join(_ROOT_DIR, "mods", "tracks", "gauntlet_chaos", "config.yaml")
+DEFAULT_DA4_REMIX = os.path.join(_ROOT_DIR, "mods", "tracks", "midnight_touge", "config.yaml")
 DEFAULT_DIST = os.path.join(_ROOT_DIR, "dist")
 DEFAULT_TMP = os.path.join(_ROOT_DIR, "extracted", "build_tmp")
 
@@ -166,6 +167,7 @@ def run_build(
     liveries_manifest: str = DEFAULT_LIVERIES,
     gameplay_yaml: str = DEFAULT_GAMEPLAY,
     track_remix_yaml: str = DEFAULT_TRACK_REMIX,
+    da4_remix_yaml: str = DEFAULT_DA4_REMIX,
     tmp_dir: str = DEFAULT_TMP,
     verify: bool = False,
 ) -> dict:
@@ -191,18 +193,28 @@ def run_build(
     clean_elf = extracted["SLES_501.20"]
     clean_glbl = extracted["GLBLDATA.PS2"]
     clean_da2 = extracted["DATA/LOCDA/DA2.TRK"]
-    da4_trk_bytes = open(extracted["DATA/LOCBB/BB1.TRK"], "rb").read()
+    clean_bb1 = extracted["DATA/LOCBB/BB1.TRK"]
     da4_lsc_bytes = open(extracted["DATA/LOCBB/BB1.LSC"], "rb").read()
 
-    print(f"[3/7] Applying The Gauntlet Cyber Storm Chaos remix: {os.path.relpath(track_remix_yaml, _ROOT_DIR)}")
+    print(f"[3/7] Applying Track Remixes (DA2 Cyber Storm + DA4 Midnight Touge Drift)...")
     mod_da2 = os.path.join(tmp_dir, "DA2.TRK.mod")
     da2_res = track_remix.apply_remix(clean_da2, mod_da2, track_remix_yaml)
-    solid_obstacles = da2_res.get("solid_obstacles", []) if da2_res.get("enabled") else []
+    da2_solid = da2_res.get("solid_obstacles", []) if da2_res.get("enabled") else []
     if da2_res.get("enabled"):
         print(
             f"      DA2.TRK {da2_res['src_size']:,} -> {da2_res['dst_size']:,} b | "
-            f"actors={da2_res['total_placed']} (ground_hits={da2_res['ground_hits']}, solid={len(solid_obstacles)})"
+            f"actors={da2_res['total_placed']} (ground_hits={da2_res['ground_hits']}, solid={len(da2_solid)})"
         )
+    mod_da4 = os.path.join(tmp_dir, "DA4.TRK.mod")
+    da4_res = track_remix.apply_remix(clean_bb1, mod_da4, da4_remix_yaml)
+    da4_solid = da4_res.get("solid_obstacles", []) if da4_res.get("enabled") else []
+    if da4_res.get("enabled"):
+        print(
+            f"      DA4.TRK {da4_res['src_size']:,} -> {da4_res['dst_size']:,} b | "
+            f"actors={da4_res['total_placed']} (ground_hits={da4_res['ground_hits']}, solid={len(da4_solid)}, sculpted={da4_res.get('sculpted_verts', 0)})"
+        )
+    da4_trk_bytes = open(mod_da4 if da4_res.get("enabled") else clean_bb1, "rb").read()
+    solid_obstacles = da2_solid + da4_solid
 
     print(f"[4/7] Applying Vanilla+ stats & Gameplay patches (Unlock / Nightmare AI / P1 AI / Obstacles)")
     mod_elf_step1 = os.path.join(tmp_dir, "SLES_501.20.stats")
@@ -301,6 +313,13 @@ def run_build(
                 "counts": da2_res.get("counts"),
                 "ground_hits": da2_res.get("ground_hits"),
             },
+            "midnight_touge": {
+                "config": "mods/tracks/midnight_touge/config.yaml",
+                "enabled": bool(da4_res.get("enabled")),
+                "counts": da4_res.get("counts"),
+                "ground_hits": da4_res.get("ground_hits"),
+                "sculpted_verts": da4_res.get("sculpted_verts", 0),
+            },
         },
         "budgets": {
             "elf_bytes": len(elf_bytes),
@@ -356,6 +375,10 @@ def _verify_build(
     assert got_glbl == expected_glbl, "Re-extracted GLBLDATA.PS2 mismatch!"
     assert got_da4_trk == expected_da4_trk, "Re-extracted DATA/LOCDA/DA4.TRK mismatch!"
     assert got_da4_lsc == expected_da4_lsc, "Re-extracted DATA/LOCDA/DA4.LSC mismatch!"
+    da4_txf = fourcc.extract_resource(got_da4_trk, "txf ", 1)
+    da4_txf_obj = ps2_tex.TXFContainer.from_bytes(da4_txf)
+    da4_t0 = da4_txf_obj.textures[0]
+    assert da4_txf_obj.decode_texture(da4_t0.tex_id, 0).size == (da4_t0.width, da4_t0.mips[0].height)
     if expected_da2 is not None:
         got_da2 = disc.read_file(disc.find("DATA/LOCDA/DA2.TRK;1"))
         assert got_da2 == expected_da2, "Re-extracted DATA/LOCDA/DA2.TRK mismatch!"

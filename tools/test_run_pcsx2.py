@@ -145,7 +145,7 @@ def verify_live_ee_ram(pid: int) -> dict:
         assert all(abs(x - y) < 1e-4 for x, y in zip(a11_u, (0.80, 0.90, 0.86)))
 
         w_car_ul = struct.unpack("<I", live.read_host(ee_base + VADDR_CAR_UNLOCK, 4))[0]
-        w_trk_ul = struct.unpack("<I", live.read_host(ee_base + VADDR_TRK_UNLOCK + 0x24, 4))[0]
+        w_trk_ul = struct.unpack("<I", live.read_host(ee_base + VADDR_TRK_UNLOCK + 0x04, 4))[0]
         w_sr_nm = struct.unpack("<I", live.read_host(ee_base + VADDR_SR_NOMERCY, 4))[0]
         w_p1_hook = struct.unpack("<I", live.read_host(ee_base + VADDR_P1_AUTODRIVE_HOOK, 4))[0]
         w_frame_hook = struct.unpack("<I", live.read_host(ee_base + VADDR_MOD_FRAME_HOOK, 4))[0]
@@ -164,7 +164,7 @@ def verify_live_ee_ram(pid: int) -> dict:
         assert w_sr_nm == 0x3C023F97, f"SR NoMercy lui=0x{w_sr_nm:08x}"
         assert w_p1_hook == 0x0C059F80, f"P1 autodrive hook=0x{w_p1_hook:08x}"
         assert w_frame_hook == 0x0C04413C, f"Mod_Frame_Tick hook=0x{w_frame_hook:08x}"
-        assert v03_obs_count == 8, f"Expected 8 solid ROLLERSPIKES obstacles, got {v03_obs_count}"
+        assert v03_obs_count == 16, f"Expected 16 solid obstacles (8 DA2 + 8 DA4), got {v03_obs_count}"
         assert w_p1_pu_hook == 0x0C0435D8, f"P1 PU autofire hook=0x{w_p1_pu_hook:08x}"
         assert w_fire_pu_hook == 0x0C0435E4, f"FirePowerUp hook=0x{w_fire_pu_hook:08x}"
         assert v03_pu_mask >= 1, f"Expected custom_powerups mask >= 1, got 0x{v03_pu_mask:02x}"
@@ -721,7 +721,7 @@ def run_test(
             if "05_race_finish" not in captured_milestones:
                 raise RuntimeError("Race did not reach finish state (game_state=13 or fe_state=1500)")
             assert last_tel is not None
-            if last_tel["track"] == (0, 1):
+            if last_tel["track"] in ((0, 1), (7, 1)):
                 assert last_tel["obs_hits"] > 0, (
                     f"Expected obs_hits > 0 during 3-lap race, got {last_tel}"
                 )

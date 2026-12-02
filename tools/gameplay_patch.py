@@ -78,6 +78,8 @@ V_PU_GHOST_COLLIDE_HOOK_END = 0x0010AE38
 V_QUEUE_COLLIDE_FN = 0x00152DA0
 V_QUEUE_COLLIDE_CALL_1 = 0x0014AF98
 V_QUEUE_COLLIDE_CALL_2 = 0x0016D674
+V_TOUGE_DRIFT_TICK = 0x0010E190
+V_TOUGE_DRIFT_END = 0x0010E26C
 
 V_LANG_SELECT_WAIT = 0x00168520
 V_LANG_SEL_WAIT = 0x001686D4
@@ -1012,7 +1014,7 @@ def _build_pu_frame_tick() -> list[int]:
     labels["cars_ok"] = len(words)
 
     labels["car_loop"] = len(words)
-    branch("beq", 17, 18, "epilogue")
+    branch("beq", 17, 18, "touge_drift")
     emit(_mips_sll(2, 17, 5))
     emit(_mips_addu(19, 16, 2))
     emit(_mips_addiu(19, 19, 0x80))  # $s3 = CarPuState*
@@ -1130,6 +1132,10 @@ def _build_pu_frame_tick() -> list[int]:
     labels["next_car"] = len(words)
     emit(_mips_addiu(17, 17, 1))
     branch("beq", 0, 0, "car_loop")
+    emit(0)
+
+    labels["touge_drift"] = len(words)
+    emit(_mips_jal(V_TOUGE_DRIFT_TICK))
     emit(0)
 
     labels["epilogue"] = len(words)
@@ -1775,6 +1781,99 @@ def _build_pu_ghost_collide_hook() -> list[int]:
     return words
 
 
+def _build_touge_drift_tick() -> list[int]:
+    """Boost sustained yaw angular momentum slightly on DA4.TRK (Midnight Touge Drift) corners."""
+    words: list[int] = []
+    labels: dict[str, int] = {}
+    fixups: list[tuple[int, str, str, int, int]] = []
+
+    def emit(w: int) -> int:
+        idx = len(words)
+        words.append(w)
+        return idx
+
+    def branch(op_kind: str, rs: int, rt: int, target: str) -> None:
+        idx = emit(0)
+        fixups.append((idx, op_kind, target, rs, rt))
+
+    # Track check: track_group == 7 && track_index == 1 && game_state == 4
+    emit(_mips_lui(2, 0x0023))
+    emit(_mips_lbu(3, -12111, 2))
+    emit(_mips_addiu(4, 0, 7))
+    branch("bne", 3, 4, "ret")
+    emit(_mips_lbu(3, -12110, 2))
+    emit(_mips_addiu(4, 0, 1))
+    branch("bne", 3, 4, "ret")
+    emit(_mips_lbu(3, 2452, 28))
+    emit(_mips_addiu(4, 0, 4))
+    branch("bne", 3, 4, "ret")
+    emit(_mips_lw(8, 2592, 28))      # num_cars
+    branch("beq", 8, 0, "ret")
+    emit(_mips_slti(2, 8, 9))
+    branch("bne", 2, 0, "nc_ok")
+    emit(_mips_addiu(9, 28, 2608))   # &all_cars[0]
+    emit(_mips_addiu(8, 0, 8))
+
+    labels["nc_ok"] = len(words)
+    emit(_mips_lui(4, 0x3E80))       # 0.25f min wy^2 (|wy| >= 0.5 rad/s, real corners only)
+    emit(_mips_mtc1(4, 8))
+    emit(_mips_lui(4, 0x3FC0))       # 1.50f max wy^2 (|wy| <= 1.22 rad/s, prevents spin-outs)
+    emit(_mips_mtc1(4, 9))
+    emit(_mips_lui(4, 0x3F80))       # 1.00390625f gentle sustained drift gain
+    emit(_mips_ori(4, 4, 0x8000))
+    emit(_mips_mtc1(4, 10))
+
+    labels["loop"] = len(words)
+    branch("beq", 8, 0, "ret")
+    emit(_mips_addiu(8, 8, -1))
+    emit(_mips_lw(10, 0, 9))
+    branch("beq", 10, 0, "loop")
+    emit(_mips_addiu(9, 9, 4))
+    emit(_mips_lw(11, 236, 10))      # cp = car->236
+    branch("beq", 11, 0, "loop")
+    emit(0)
+    emit(_mips_lbu(2, 2583, 11))     # grounded check (cp->0xA17 == 0)
+    branch("bne", 2, 0, "loop")
+    emit(_mips_lw(12, 12, 11))       # rb = cp->12
+    branch("beq", 12, 0, "loop")
+    emit(0)
+
+    emit(_mips_lwc1(0, 132, 12))     # wy
+    emit(_mips_mul_s(2, 0, 0))       # wy^2
+    emit(_mips_c_le_s(8, 2))
+    emit(0)
+    branch("bc1f", 0, 0, "loop")
+    emit(0)
+    emit(_mips_c_le_s(2, 9))
+    emit(0)
+    branch("bc1f", 0, 0, "loop")
+    emit(0)
+    emit(_mips_mul_s(0, 0, 10))
+    branch("beq", 0, 0, "loop")
+    emit(_mips_swc1(0, 132, 12))
+
+    labels["ret"] = len(words)
+    emit(_mips_jr(31))
+    emit(0)
+
+    for idx, op_kind, target, rs, rt in fixups:
+        off = labels[target] - (idx + 1)
+        if op_kind == "beq":
+            words[idx] = _mips_beq(rs, rt, off)
+        elif op_kind == "bne":
+            words[idx] = _mips_bne(rs, rt, off)
+        elif op_kind == "bc1f":
+            words[idx] = _mips_bc1f(off)
+        else:
+            raise ValueError(f"Unknown branch op: {op_kind}")
+
+    if V_TOUGE_DRIFT_TICK + len(words) * 4 > V_TOUGE_DRIFT_END:
+        raise ValueError(
+            f"Touge_Drift_Tick ({len(words) * 4} B) overflows 0x{V_TOUGE_DRIFT_END:08x}"
+        )
+    return words
+
+
 def _build_p1_autodrive() -> tuple[list[int], list[int], list[int]]:
     """Build native P1 AI brain initializer, control-loop bridge, and per-tick controller."""
     init_helper = [
@@ -2088,23 +2187,9 @@ def apply_gameplay(
         if tu.get("unlock_all_tracks", True):
             _expect_u32(elf, V_TRACK_UNLOCK_FN, 0x3C010023, "IsTrackUnlocked[0]")
             _expect_u32(elf, V_TRACK_UNLOCK_FN + 4, 0x8023D088, "IsTrackUnlocked[1]")
-            # Keep cut DA4 (Single Race, group=7, track=1) hidden while unlocking all 15 tracks & 4 cups
-            words = [
-                0x3C010023,  # lui   $1, 0x0023
-                0x8023D088,  # lb    $3, -12152($1)
-                0x14600005,  # bne   $3, $0, +5 -> +0x20 (return 1)
-                0x24030007,  # addiu $3, $0, 7
-                0x14830003,  # bne   $4, $3, +3 -> +0x20 (return 1)
-                0x24030001,  # addiu $3, $0, 1
-                0x10A30003,  # beq   $5, $3, +3 -> +0x28 (return 0 for DA4)
-                0x00000000,  # nop
-                0x03E00008,  # jr    $31
-                0x24020001,  # addiu $2, $0, 1
-                0x03E00008,  # jr    $31
-                0x00001021,  # addu  $2, $0, $0
-            ]
-            for idx, w in enumerate(words):
-                _write_u32(elf, V_TRACK_UNLOCK_FN + idx * 4, w)
+            # Unlock all 16 tracks (including DA4 slot 16) & all 4 cups
+            _write_u32(elf, V_TRACK_UNLOCK_FN, 0x03E00008)      # jr $31
+            _write_u32(elf, V_TRACK_UNLOCK_FN + 4, 0x24020001)  # addiu $2, $0, 1
             applied.append("total_unlock.tracks_and_cups")
 
     # 2. Nightmare / Boss AI
@@ -2267,6 +2352,7 @@ def apply_gameplay(
         _expect_u32(elf, V_PU_GHOST_COLLIDE_HOOK, 0x27BDFFF0, "v0.3 ghost collide hook cave guard")
         _expect_u32(elf, V_QUEUE_COLLIDE_CALL_1, 0x0C054B68, "QueueCarCollisionPair call 1")
         _expect_u32(elf, V_QUEUE_COLLIDE_CALL_2, 0x0C054B68, "QueueCarCollisionPair call 2")
+        _expect_u32(elf, V_TOUGE_DRIFT_TICK, 0x27BDFFB0, "v0.3 touge drift cave guard")
         _expect_u32(elf, V_V03_PU_DATA_STUB, 0x27BDFF50, "v0.3 power-up data guard stub")
         _expect_u32(elf, V_P1_PU_AUTOFIRE, 0x27BDFF70, "v0.3 power-up cave guard")
         _expect_u32(elf, V_PU_FRAME_TICK, 0x27BDFFA0, "v0.3 power-up tick cave guard")
@@ -2398,6 +2484,10 @@ def apply_gameplay(
             _write_u32(elf, V_PU_GHOST_COLLIDE_HOOK + idx_w * 4, word)
         _write_u32(elf, V_QUEUE_COLLIDE_CALL_1, _mips_jal(V_PU_GHOST_COLLIDE_HOOK))
         _write_u32(elf, V_QUEUE_COLLIDE_CALL_2, _mips_jal(V_PU_GHOST_COLLIDE_HOOK))
+
+        touge_words = _build_touge_drift_tick()
+        for idx_w, word in enumerate(touge_words):
+            _write_u32(elf, V_TOUGE_DRIFT_TICK + idx_w * 4, word)
 
         applied.append(f"custom_powerups(mask=0x{enabled_mask:02x})")
 
