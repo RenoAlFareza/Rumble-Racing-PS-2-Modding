@@ -559,3 +559,94 @@ PCSX2 loses focus/minimises between race milestones, so ~half the F8 captures fa
 with `no PCSX2 window found`. It now enumerates every top-level window of the pid,
 restores iconic ones with `SW_RESTORE`, and ranks by title → visibility → area. Result:
 **8/8 captures succeeded** in the verification run (previously 4 failures per run).
+
+---
+
+## 5.F Ticket B (round 2) — HUD countdown mechanism fully reverse-engineered
+
+Round 1 pushed a proxy entry into the native active array and could not prove the
+countdown. Round 2 found why, and got the widget to count down — but the change is **not
+shipped**: it caused a race stall, and the stall turned out to be pre-existing flakiness
+rather than a regression, so the work is parked in a git stash pending a cleaner design.
+
+### F.1 The countdown is NOT driven by the active array
+
+The top-right countdown is a small state machine inside the per-player HUD widget, armed
+by **`HUD_StartCountdown` @ `0x001D8B90`**, not by `Car+0x136/0x138/0x13C`. Writing that
+array makes the ring know something is active but never sets widget mode, which is
+exactly what round 1 observed (`mode` stayed `0` for 373 samples).
+
+### F.2 `HUD_StartCountdown` — exact signature (from retail callers)
+
+Retail calls it from the held-slot handlers `0x001D42F8`, `0x001D4358`, `0x001D4408`:
+
+| Register | Meaning | Widget field |
+| :--- | :--- | :--- |
+| `$a0` | widget pointer | — |
+| `$a1` | phase (`1`) | `+0x611` |
+| `$f12` | duration, **seconds** | `+0x614` |
+| `$f13` | remaining, **seconds** | digit `+0x628`, fraction `+0x618` |
+| `$f14` | clock start offset (retail passes `0`) | `+0x61C` |
+
+It also sets `+0x610` = `1` (mode) and `+0x620` = `0`.
+
+**Mistakes that each cost a debug cycle and are worth recording:**
+- putting the remaining value in `$f14` instead of `$f13` → digit stuck at `1`;
+- putting it in `$f13` while passing a non-zero `$f14` → digit off by one.
+
+### F.3 Two silent-zero encoding bugs
+
+**`cvt.s.w` had the wrong COP1 `fmt`.** COP1 formats are `0x10` = Single and `0x14` =
+Word. Using `0x10` assembles `cvt.s.s` (reinterprets integer bits as a float → denormal
+≈ 0); using `4` is an invalid format. Correct word for `cvt.s.w $f12,$f12` is
+**`0x46806320`** — verified with capstone. This made `duration` and the digit read `0`
+and masked progress for several iterations.
+
+### F.4 Widget indexing and the P1 non-firing discovery
+
+- `mgr = *(u32*)0x001F3720`; `widget = mgr + idx*0xD20 + 0x640` — confirmed.
+- **`Car+0x158` is not a usable `player_idx` at race time.** Live reads produced indices
+  171–244 (garbage). Do not use it.
+- `car_idx` — the argument `PU_Activate` already receives — indexes both the `CarPuState`
+  array and the HUD widget array, and is what finally drove `widget+0x610` to `1`.
+- **Player 1 never fires a custom power-up in the autopilot showcase.** Live measurement:
+  **0 of 560** activations involved P1's `cars[]` index (P1 moved between slots 1–5 while
+  other indices fired). Gating the HUD write on `Car == *(u32*)0x001F6B40` therefore
+  disabled the feature entirely.
+
+### F.5 What was verified live before parking
+
+| Check | Result |
+| :--- | :--- |
+| Widget reaches countdown mode | `mode == 1` in **2338 / 2338** samples |
+| Duration matches config | `4.00 s` for Grapple (240 f / 60), `1.50 s` for Slam (90 f / 60) |
+| Digit value | `4` and `2` respectively |
+| Trampoline executed | invocation counter increments, `hud_started = 1` |
+
+### F.6 Why it is parked, not shipped
+
+With the direct `HUD_StartCountdown` call installed, the full-race gate stalled at lap 1
+(lap/hits static for **157.8 s**). A control run of the **unmodified** build was then
+measured and it stalled in the same way (lap 1 → 2 with long static windows) before
+recovering and finishing. Conclusion: the stall is **pre-existing autopilot flakiness**,
+not caused by the HUD change — but with a flaky gate it is impossible to prove the HUD
+change is clean, so it was parked rather than committed.
+
+The mechanism itself is fully understood and reproducible; what remains is a design that
+updates widget state **every frame** from `PU_Frame_Tick` instead of arming it once at
+activation, because the renderer at `0x001D7A38` does
+`sub.s $f1,$f1,$f20` on `+0x614` every frame and never resets the widget. A one-shot arm
+leaves the widget in countdown mode indefinitely, which is not acceptable.
+
+The experimental patch is preserved as `git stash "v0.4 Ticket B round2 WIP: direct
+HUD_StartCountdown (causes lap1 freeze)"`.
+
+### F.7 Concrete next step for whoever continues
+
+1. Restore the stash (`git stash pop`).
+2. Move the widget write out of the activate trampoline into `PU_Frame_Tick`, where the
+   custom timer already decrements: each frame write `+0x610=1`, `+0x611=1`,
+   `+0x614=duration`, `+0x61C=remaining`, and on timer 0 write `+0x610=0`/`+0x611=0`
+   (via `0x001D8C20` semantics) so the renderer stops.
+3. Instrument the race gate's stall separately (it is flaky independent of this work) so
+   the Ticket B gate is trustworthy.
